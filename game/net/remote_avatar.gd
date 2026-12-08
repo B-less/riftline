@@ -106,7 +106,8 @@ func apply_state(pos: Vector3, yaw: float, pitch: float, vel: Vector3, state: in
 
 func _process(delta: float) -> void:
 	_flash_t += delta
-	_flash.visible = _flash_t < 0.05
+	if is_instance_valid(_flash):
+		_flash.visible = _flash_t < 0.05
 	var cam := get_viewport().get_camera_3d()
 	if cam != null and soldier != null and not dead:
 		soldier.call("update_lod", global_position.distance_to(cam.global_position))
@@ -199,6 +200,7 @@ func respawn(pos: Vector3) -> void:
 	_body_col.disabled = false
 	_head_col.disabled = false
 	soldier.reset_pose()
+	soldier.visible = int(soldier.get("lod")) < 2
 	visible = _has_state
 
 
@@ -212,8 +214,17 @@ func set_outfit(o: String) -> void:
 		outfit = o
 		return
 	outfit = o
-	soldier.queue_free()
+	# Take the muzzle flash off the old body first: freeing the old soldier would
+	# free it too, and _process would then crash every frame on a dead node
+	# (which also stopped this player from moving on screen).
+	if _flash.get_parent() != null:
+		_flash.get_parent().remove_child(_flash)
+	var old := soldier
+	remove_child(old)
+	old.queue_free()
 	soldier = Soldier.new()
 	add_child(soldier)
 	soldier.setup(world, outfit, color_for(peer_id), gun)
-	soldier.muzzle.add_child(_flash.duplicate())
+	soldier.muzzle.add_child(_flash)
+	if dead:
+		soldier.visible = false
