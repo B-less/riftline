@@ -35,6 +35,7 @@ var _soft_tex: GradientTexture2D
 
 var _boom_light: OmniLight3D
 var _boom_t: float = 10.0
+var warming := false   # loading-screen shader warm-up
 var _scorch_tex: ImageTexture
 
 
@@ -596,7 +597,7 @@ func damage_number(pos: Vector3, amount: int, headshot: bool) -> void:
 
 func _process(delta: float) -> void:
 	_boom_t += delta
-	_boom_light.visible = _boom_t < 0.3
+	_boom_light.visible = _boom_t < 0.3 and (quality > 0 or warming)
 	if _boom_light.visible:
 		_boom_light.light_energy = 9.0 * (1.0 - _boom_t / 0.3)
 	for i in _tracers.size():

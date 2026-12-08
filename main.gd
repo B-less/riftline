@@ -45,12 +45,59 @@ func _ready() -> void:
 		_loading_bar.value = float(i) / steps.size() * 100.0
 		await get_tree().process_frame
 		await get_tree().process_frame
+		if step[1] == _setup_menu:
+			# Compile effect shaders now, before anything can start a match.
+			_loading_label.text = "Preparing effects..."
+			await _warmup_effects()
+			_loading_label.text = String(step[0])
 		(step[1] as Callable).call()
 	_loading_bar.value = 100.0
 	await get_tree().process_frame
 	var tw := create_tween()
 	tw.tween_property(_loading.get_node("Root"), "modulate:a", 0.0, 0.4)
 	tw.tween_callback(_loading.queue_free)
+
+## Draws every effect once behind the loading screen so the GPU compiles its
+## shaders now. Without this the first grenade blast / shot freezes the game
+## on phone GPUs (they compile shaders very slowly).
+func _warmup_effects() -> void:
+	var cam: Camera3D = player.camera
+	cam.current = true
+	weapons.set_alive(true)
+	var fwd := -cam.global_basis.z
+	fwd.y = 0.0
+	fwd = fwd.normalized()
+	var p := cam.global_position + fwd * 6.0
+	p.y = 0.3
+	var saved_sfx: Node = fx.sfx
+	fx.sfx = null
+	fx.warming = true
+	var sol: Node3D = load("res://game/actors/soldier.gd").new()
+	add_child(sol)
+	sol.call("setup", world, "Urban", Color(0.9, 0.15, 0.1), "ak")
+	sol.global_position = p + fwd * 1.5
+	var nade: Node3D = grenades.make_visual()
+	add_child(nade)
+	nade.global_position = cam.global_position + fwd * 1.0 + Vector3(0, -0.25, 0)
+	fx.explosion(p)
+	for surf in ["concrete", "metal", "wood", "flesh"]:
+		fx.impact(p + Vector3(randf_range(-1, 1), 0.6, 0), -fwd, surf)
+	fx.tracer(cam.global_position + Vector3(0.2, -0.2, 0), p + Vector3(0, 1, 0))
+	var fl: OmniLight3D = weapons.get("_flash_light")
+	if fl != null:
+		fl.visible = true
+	for i in 8:
+		await get_tree().process_frame
+	if fl != null:
+		fl.visible = false
+	fx.warming = false
+	fx.sfx = saved_sfx
+	sol.queue_free()
+	nade.queue_free()
+	for d in fx.get("_decals"):
+		(d as Node3D).visible = false
+	weapons.set_alive(false)
+
 
 func _build_loading_screen() -> void:
 	_loading = CanvasLayer.new()
