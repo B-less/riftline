@@ -107,6 +107,9 @@ func apply_state(pos: Vector3, yaw: float, pitch: float, vel: Vector3, state: in
 func _process(delta: float) -> void:
 	_flash_t += delta
 	_flash.visible = _flash_t < 0.05
+	var cam := get_viewport().get_camera_3d()
+	if cam != null and soldier != null and not dead:
+		soldier.call("update_lod", global_position.distance_to(cam.global_position))
 	if not _has_state or dead:
 		return
 	# Extrapolate slightly with velocity, then ease toward it (hides 20 Hz updates).

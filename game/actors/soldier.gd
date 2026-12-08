@@ -506,6 +506,31 @@ func _set_ik(on: bool) -> void:
 			(ik as SkeletonIK3D).stop()
 
 
+# ------------------------------------------------------------------------------
+# Level of detail: far soldiers cost less
+# ------------------------------------------------------------------------------
+var lod: int = 0
+var _lod_meshes: Array = []
+
+
+## 0 = full (IK hands, shadows), 1 = medium (no IK, no shadows), 2 = hidden.
+func update_lod(cam_dist: float) -> void:
+	var want := 0 if cam_dist < 35.0 else (1 if cam_dist < 150.0 else 2)
+	if want == lod:
+		return
+	if _lod_meshes.is_empty():
+		_lod_meshes = find_children("*", "MeshInstance3D", true, false)
+	lod = want
+	visible = want < 2
+	if tree != null and not ragdolled:
+		tree.active = want < 2
+	if gun_root != null and gun_root.visible and not ragdolled:
+		_set_ik(want == 0)
+	for mi in _lod_meshes:
+		if is_instance_valid(mi):
+			(mi as MeshInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if want == 0 else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+
+
 func is_emoting() -> bool:
 	return tree != null and bool(tree.get("parameters/emote/active"))
 

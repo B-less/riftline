@@ -233,6 +233,7 @@ func box(pos: Vector3, size: Vector3, mat_key: String, collide: bool = true, yaw
 		_batches[key][mat] = []
 	(_batches[key][mat] as Array).append([Transform3D(b.scaled_local(size), pos), size])
 	if collide:
+		PortWorld.add_occluder(self, Transform3D(b, pos), size)
 		var ck := key + "|" + _tag(mat_key)
 		if not _colliders.has(ck):
 			var body := StaticBody3D.new()

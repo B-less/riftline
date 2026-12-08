@@ -1659,6 +1659,7 @@ class TouchHUD extends CanvasLayer:
 		_build_edit_toolbar()
 		_build_combat_hud()
 		_build_match_hud()
+		move_child(_settings_panel, get_child_count() - 1)
 
 		get_viewport().size_changed.connect(_on_viewport_resized)
 		_on_viewport_resized()
@@ -2156,9 +2157,14 @@ class TouchHUD extends CanvasLayer:
 		_settings_panel.add_theme_stylebox_override("panel", psb)
 		add_child(_settings_panel)
 
+		var sscroll := ScrollContainer.new()
+		sscroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+		sscroll.custom_minimum_size = Vector2(500, minf(560.0, get_viewport().get_visible_rect().size.y - 80.0))
+		_settings_panel.add_child(sscroll)
 		var vbox := VBoxContainer.new()
 		vbox.add_theme_constant_override("separation", 12)
-		_settings_panel.add_child(vbox)
+		vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		sscroll.add_child(vbox)
 
 		var title := Label.new()
 		title.text = "SETTINGS"
@@ -2258,6 +2264,29 @@ class TouchHUD extends CanvasLayer:
 				gfx_opt.select(q)
 			)
 			gfx_row.add_child(gfx_opt)
+
+			var fps_row := HBoxContainer.new()
+			fps_row.add_theme_constant_override("separation", 10)
+			vbox.add_child(fps_row)
+			var fps_label := Label.new()
+			fps_label.text = "Frame rate (30 = steadier, cooler phone)"
+			fps_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			fps_row.add_child(fps_label)
+			var fps_opt := OptionButton.new()
+			fps_opt.custom_minimum_size = Vector2(170, 44)
+			fps_opt.add_item("30 FPS")
+			fps_opt.add_item("60 FPS")
+			fps_opt.select(0 if world.fps_cap <= 30 else 1)
+			fps_opt.item_selected.connect(func(idx: int) -> void:
+				world.set_fps_cap(30 if idx == 0 else 60, true)
+			)
+			fps_row.add_child(fps_opt)
+
+			var res_check := CheckButton.new()
+			res_check.text = "Auto resolution (drops sharpness to keep FPS smooth)"
+			res_check.button_pressed = world.auto_res
+			res_check.toggled.connect(func(on: bool) -> void: world.set_auto_res(on, true))
+			vbox.add_child(res_check)
 
 		var hbox := HBoxContainer.new()
 		hbox.add_theme_constant_override("separation", 10)
@@ -2615,4 +2644,4 @@ class TouchHUD extends CanvasLayer:
 				"YES" if player.is_on_floor() else "NO"
 			]
 		else:
-			_debug_label.text = "%d FPS" % fps
+			_debug_label.text = "%d FPS  •  %d%%" % [fps, world.resolution_percent()] if world != null else "%d FPS" % fps

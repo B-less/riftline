@@ -75,6 +75,7 @@ func _ready() -> void:
 
 func _process(delta: float) -> void:
 	_update_quality_guard(delta)
+	_update_dynamic_res(delta)
 	if dust != null and player != null:
 		dust.global_position = player.global_position + Vector3(0.0, 1.4, 0.0)
 	if _auto_detect:
@@ -385,7 +386,20 @@ func _surface_tag(mat: Material) -> String:
 	return "concrete"
 
 
+## Big solid boxes also hide what is behind them (occlusion culling).
+static func add_occluder(parent: Node3D, xf: Transform3D, size: Vector3) -> void:
+	if size.y < 2.0 or maxf(size.x, size.z) < 2.4 or minf(size.x, size.z) < 0.15:
+		return
+	var occ := OccluderInstance3D.new()
+	var bo := BoxOccluder3D.new()
+	bo.size = size * Vector3(0.98, 0.98, 0.98)
+	occ.occluder = bo
+	occ.transform = xf
+	parent.add_child(occ)
+
+
 func _solid(pos: Vector3, size: Vector3, mat: Material, rot_deg: Vector3 = Vector3.ZERO) -> StaticBody3D:
+	add_occluder(self, Transform3D(Basis.from_euler(rot_deg * (PI / 180.0)), pos), size)
 	var body := StaticBody3D.new()
 	body.set_meta("surface", _surface_tag(mat))
 	body.position = pos
@@ -961,6 +975,71 @@ func _apply_navmesh(nm: NavigationMesh) -> void:
 # GRAPHICS QUALITY
 # ==============================================================================
 
+# ------------------------------------------------------------------------------
+# Smooth frame rate: FPS cap (physics locked to it) and automatic resolution
+# ------------------------------------------------------------------------------
+const RES_MIN := 0.5
+var fps_cap: int = 60
+var auto_res: bool = true
+var _res_max: float = 1.0
+var _res: float = 1.0
+var _ft_avg: float = 0.0
+var _res_down_t: float = 0.0
+var _res_up_t: float = 0.0
+
+
+func set_fps_cap(cap: int, save: bool = true) -> void:
+	fps_cap = 30 if cap <= 30 else 60
+	Engine.max_fps = fps_cap
+	# One physics step per frame: no catch-up work on a slow phone.
+	Engine.physics_ticks_per_second = fps_cap
+	Engine.max_physics_steps_per_frame = 3
+	_ft_avg = 1.0 / float(fps_cap)
+	if save:
+		_save_perf()
+
+
+func set_auto_res(on: bool, save: bool = true) -> void:
+	auto_res = on
+	if not on:
+		_res = _res_max
+		get_viewport().scaling_3d_scale = _res
+	if save:
+		_save_perf()
+
+
+func _save_perf() -> void:
+	var cfg := ConfigFile.new()
+	cfg.load(SETTINGS_PATH)
+	cfg.set_value("graphics", "fps_cap", fps_cap)
+	cfg.set_value("graphics", "auto_res", auto_res)
+	cfg.save(SETTINGS_PATH)
+
+
+## Lowers the 3D resolution when frames take too long and raises it back when
+## there is headroom (the biggest win against lag and phone heat).
+func _update_dynamic_res(delta: float) -> void:
+	if not auto_res or _auto_detect:
+		return
+	_ft_avg = lerpf(_ft_avg, minf(delta, 0.2), 0.06)
+	var target := 1.0 / float(fps_cap)
+	_res_down_t -= delta
+	_res_up_t -= delta
+	if _ft_avg > target * 1.18 and _res > RES_MIN and _res_down_t <= 0.0:
+		_res = maxf(RES_MIN, _res - 0.05)
+		_res_down_t = 0.8
+		_res_up_t = 4.0
+		get_viewport().scaling_3d_scale = _res
+	elif _ft_avg < target * 1.04 and _res < _res_max and _res_up_t <= 0.0:
+		_res = minf(_res_max, _res + 0.05)
+		_res_up_t = 3.0
+		get_viewport().scaling_3d_scale = _res
+
+
+func resolution_percent() -> int:
+	return int(round(get_viewport().scaling_3d_scale * 100.0))
+
+
 var _guard_prev: int = -1
 var _guard_t: float = -1.0
 var _guard_errors: int = 0
@@ -1019,6 +1098,8 @@ func apply_quality(q: int, save: bool = true) -> void:
 			probe.visible = true
 			dust.visible = true
 			dust.emitting = true
+	_res_max = vp.scaling_3d_scale
+	_res = _res_max
 	RenderingServer.global_shader_parameter_set("rl_detail", float(quality))
 	for n in get_tree().get_nodes_in_group("far_detail"):
 		(n as Node3D).visible = quality != Quality.LOW
@@ -1062,6 +1143,11 @@ static func is_weak_gpu() -> bool:
 
 func _load_quality() -> void:
 	var cfg := ConfigFile.new()
+	var pcfg := ConfigFile.new()
+	var has_cfg := pcfg.load(SETTINGS_PATH) == OK
+	# Weak phones default to a steady 30 FPS instead of a jumpy 40-60.
+	set_fps_cap(int(pcfg.get_value("graphics", "fps_cap", 30 if is_weak_gpu() else 60)) if has_cfg else (30 if is_weak_gpu() else 60), false)
+	auto_res = bool(pcfg.get_value("graphics", "auto_res", true)) if has_cfg else true
 	if cfg.load(SETTINGS_PATH) == OK and int(cfg.get_value("graphics", "version", 1)) >= 2:
 		apply_quality(int(cfg.get_value("graphics", "quality")), false)
 	elif is_weak_gpu():

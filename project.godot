@@ -21,6 +21,8 @@ pointing/emulate_mouse_from_touch=true
 
 [rendering]
 
+occlusion_culling/use_occlusion_culling=true
+
 shader_compiler/shader_cache/enabled=false
 
 rendering_device/fallback_to_opengl3=true
@@ -39,3 +41,7 @@ rl_detail={
 
 world/map_use_async_iterations=false
 world/region_use_async_iterations=false
+
+[physics]
+
+common/max_physics_steps_per_frame=3
