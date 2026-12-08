@@ -219,6 +219,7 @@ func _setup_player() -> void:
 	player.position = Vector3(0.0, 0.1, 4.0)
 	add_child(player)
 	world.player = player
+	world.apply_quality(world.quality, false)
 
 func _setup_hud() -> void:
 	touch_hud = TouchHUD.new()
@@ -2204,7 +2205,7 @@ class TouchHUD extends CanvasLayer:
 				MatchScript.Mode.CLIENT:
 					_net_label.text = "LAN  •  %d players" % game.roster.size()
 				MatchScript.Mode.PRACTICE:
-					_net_label.text = "PRACTICE  •  %d kills" % game.kills
+					_net_label.text = "PRACTICE %s  •  %d bots  •  %d kills" % [MatchScript.DIFFICULTY_NAMES[game.difficulty], game._bots.size(), game.kills]
 				_:
 					_net_label.text = ""
 		if weapons != null:

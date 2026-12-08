@@ -38,8 +38,11 @@ uniform vec3 fallback_box_size = vec3(0.0);
 uniform bool local_space = false;
 uniform float local_scale = 6.0;
 
-// Per-object box size so edges can be worn (set from GDScript).
-instance uniform vec3 box_size = vec3(0.0);
+// Boxes are a shared 1 m cube scaled per object; the size comes from the model matrix.
+uniform bool unit_box = false;
+// Static map boxes merged into one mesh per material: box size in CUSTOM0,
+// box-local position (metres) in CUSTOM1.
+uniform bool merged = false;
 
 uniform sampler2D noise_fine : hint_default_white, filter_linear_mipmap, repeat_enable;
 uniform sampler2D noise_macro : hint_default_white, filter_linear_mipmap, repeat_enable;
@@ -49,12 +52,18 @@ varying vec3 w_pos;
 varying vec3 w_nrm;
 varying vec3 l_pos;
 varying vec3 l_nrm;
+varying vec3 v_scale;
 
 void vertex() {
 	w_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	w_nrm = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
-	l_pos = VERTEX;
 	l_nrm = NORMAL;
+	v_scale = vec3(length(MODEL_MATRIX[0].xyz), length(MODEL_MATRIX[1].xyz), length(MODEL_MATRIX[2].xyz));
+	l_pos = unit_box ? VERTEX * v_scale : VERTEX;
+	if (merged) {
+		v_scale = CUSTOM0.xyz;
+		l_pos = CUSTOM1.xyz;
+	}
 }
 
 vec3 tri_weights(vec3 n) {
@@ -63,6 +72,11 @@ vec3 tri_weights(vec3 n) {
 }
 
 float tri_tex(sampler2D t, vec3 p, vec3 w, float s) {
+	if (rl_detail < 0.5) {
+		// Low: one sample from the dominant axis instead of three.
+		vec2 uv = w.x > w.y ? (w.x > w.z ? p.zy : p.xy) : (w.y > w.z ? p.xz : p.xy);
+		return texture(t, uv * s).r;
+	}
 	return texture(t, p.zy * s).r * w.x
 		+ texture(t, p.xz * s).r * w.y
 		+ texture(t, p.xy * s).r * w.z;
@@ -99,7 +113,12 @@ void fragment() {
 
 	// Distance to the nearest box edge, for chipped/worn edges.
 	vec3 ln = normalize(l_nrm);
-	vec3 bsize = box_size.x > 0.0 ? box_size : fallback_box_size;
+	vec3 bsize = (unit_box || merged) ? v_scale : fallback_box_size;
+	if (merged) {
+		// Recover the face axis from how close we are to each box face.
+		vec3 dd = v_scale * 0.5 - abs(l_pos);
+		ln = dd.x < dd.y ? (dd.x < dd.z ? vec3(1, 0, 0) : vec3(0, 0, 1)) : (dd.y < dd.z ? vec3(0, 1, 0) : vec3(0, 0, 1));
+	}
 	float edge = 0.0;
 	if (bsize.x > 0.0) {
 		vec3 d = bsize * 0.5 - abs(l_pos);
@@ -127,7 +146,7 @@ void fragment() {
 		// Asphalt: aggregate speckles, oil/tyre stains, worn lane paint.
 		float speck = smoothstep(0.70, 0.80, fine);
 		col = mix(col, col * 1.5, speck * 0.35);
-		float oil = smoothstep(0.62, 0.78, tri_tex(noise_macro, p + vec3(37.0, 0.0, 11.0), tw, s * 0.7));
+		float oil = rl_detail < 0.5 ? 0.0 : smoothstep(0.62, 0.78, tri_tex(noise_macro, p + vec3(37.0, 0.0, 11.0), tw, s * 0.7));
 		col *= 1.0 - oil * 0.4;
 		rough -= oil * 0.25;
 		if (paint_lines > 0.0 && top) {
@@ -150,7 +169,7 @@ void fragment() {
 			float ridge_fade = 1.0 - smoothstep(0.8, 2.0, fwidth(ph));
 			float slope = clamp(cos(ph) * 2.2, -1.0, 1.0) * corrugation_depth * ridge_fade;
 			vec3 t_local = x_face ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0);
-			vec3 t_world = normalize((MODEL_MATRIX * vec4(t_local, 0.0)).xyz);
+			vec3 t_world = merged ? t_local : normalize((MODEL_MATRIX * vec4(t_local, 0.0)).xyz);
 			nb = normalize(nb - t_world * slope);
 			col *= 1.0 - (0.06 - 0.06 * sin(ph)) * ridge_fade;
 		}
@@ -162,7 +181,7 @@ void fragment() {
 
 	// Rust: blotches, vertical run-off streaks, more at edges and near the ground.
 	if (rust_amount > 0.0) {
-		float streak = tri_tex(noise_fine, p * vec3(1.0, 0.07, 1.0), tw, s * 2.5);
+		float streak = rl_detail < 0.5 ? mid : tri_tex(noise_fine, p * vec3(1.0, 0.07, 1.0), tw, s * 2.5);
 		float rmask = macro * 0.55 + streak * 0.45 + edge * 0.3;
 		if (vertical) {
 			rmask += (1.0 - smoothstep(0.0, 1.4, p.y - ground_level)) * 0.18;
@@ -189,7 +208,7 @@ void fragment() {
 		col = mix(col, dirt_color, g * dirt_amount);
 		col *= mix(0.6, 1.0, smoothstep(0.0, 0.35, h));
 		// rain streaks running down from the top
-		float rain = tri_tex(noise_fine, p * vec3(1.0, 0.04, 1.0) + vec3(5.0, 0.0, 9.0), tw, s * 4.0);
+		float rain = rl_detail < 0.5 ? 0.0 : tri_tex(noise_fine, p * vec3(1.0, 0.04, 1.0) + vec3(5.0, 0.0, 9.0), tw, s * 4.0);
 		col *= 1.0 - smoothstep(0.6, 0.85, rain) * dirt_amount * 0.35;
 	} else if (top && surface_type != 1) {
 		col = mix(col, dirt_color * 1.7, smoothstep(0.5, 0.85, macro) * dirt_amount * 0.55);

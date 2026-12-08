@@ -34,6 +34,8 @@ var grenades: Node
 var discovery: Node
 
 var local_name: String = "Player"
+var difficulty: int = 1
+const DIFFICULTY_NAMES := ["EASY", "NORMAL", "HARD"]
 var health: int = 100
 var alive: bool = false
 var kills: int = 0
@@ -95,13 +97,17 @@ func is_local_alive() -> bool:
 # STARTING / LEAVING
 # ==============================================================================
 
-func start_practice(difficulty: int, bot_count: int) -> void:
+func start_practice(difficulty_idx: int, bot_count: int) -> void:
 	leave(false)
 	mode = Mode.PRACTICE
 	kills = 0
 	deaths = 0
-	var react: Array[float] = [0.75, 0.45, 0.25]
-	var acc: Array[float] = [0.18, 0.3, 0.45]
+	difficulty = difficulty_idx
+	var react: Array[float] = [1.0, 0.5, 0.25]
+	var acc: Array[float] = [0.12, 0.26, 0.42]
+	var dmg_min: Array[int] = [6, 9, 12]
+	var dmg_max: Array[int] = [9, 13, 17]
+	var sight: Array[float] = [30.0, 45.0, 60.0]
 	for i in bot_count:
 		var b := HostileBot.new()
 		b.name = "Bot%d" % i
@@ -112,8 +118,11 @@ func start_practice(difficulty: int, bot_count: int) -> void:
 		b.sfx = sfx
 		b.world = world
 		b.spawn_points = spawn_points
-		b.reaction_time = react[difficulty]
-		b.accuracy = acc[difficulty]
+		b.reaction_time = react[difficulty_idx]
+		b.accuracy = acc[difficulty_idx]
+		b.damage_min = dmg_min[difficulty_idx]
+		b.damage_max = dmg_max[difficulty_idx]
+		b.view_range = sight[difficulty_idx]
 		add_child(b)
 		b.global_position = spawn_points[(i * 5 + 3) % spawn_points.size()] + Vector3(randf_range(-1.5, 1.5), 0, randf_range(-1.5, 1.5))
 		_bots.append(b)

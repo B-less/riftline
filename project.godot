@@ -23,6 +23,7 @@ pointing/emulate_mouse_from_touch=true
 
 rendering_device/fallback_to_opengl3=true
 renderer/rendering_method="mobile"
+renderer/rendering_method.mobile="gl_compatibility"
 textures/vram_compression/import_etc2_astc=true
 
 [shader_globals]

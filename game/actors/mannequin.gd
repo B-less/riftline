@@ -1,4 +1,6 @@
 extends RefCounted
+
+const PortWorld := preload("res://game/port_world.gd")
 ## Procedural soldier body used by hostile bots and other LAN players.
 ## build() returns {"root", "parts": {torso, head, arm_l, arm_r, leg_l, leg_r, gun}, "muzzle"}.
 ## animate() drives a simple walk cycle, crouch and aim pitch.
@@ -16,15 +18,7 @@ static func _mat(world: Node, c: Color, metallic: float = 0.0, rough: float = 0.
 
 
 static func _box(parent: Node3D, pos: Vector3, size: Vector3, mat: Material) -> MeshInstance3D:
-	var mi := MeshInstance3D.new()
-	var bm := BoxMesh.new()
-	bm.size = size
-	mi.mesh = bm
-	mi.position = pos
-	mi.material_override = mat
-	parent.add_child(mi)
-	mi.set_instance_shader_parameter("box_size", size)
-	return mi
+	return PortWorld.make_box(parent, pos, size, mat)
 
 
 static func _pivot(parent: Node3D, pname: String, pos: Vector3) -> Node3D:
@@ -75,8 +69,8 @@ static func build(world: Node, team_color: Color) -> Dictionary:
 	var muzzle := Marker3D.new()
 	muzzle.position = Vector3(0, 0.01, -0.28)
 	gun.add_child(muzzle)
-	for mi in root.find_children("*", "MeshInstance3D", true, false):
-		(mi as MeshInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	for pn in ["torso", "head", "arm_l", "arm_r", "leg_l", "leg_r", "gun"]:
+		PortWorld.merge_boxes(root.find_child(pn, true, false) as Node3D)
 	return {
 		"root": root, "muzzle": muzzle,
 		"parts": {"torso": torso, "head": head, "arm_l": arm_l, "arm_r": arm_r, "leg_l": leg_l, "leg_r": leg_r, "gun": gun},
@@ -123,7 +117,7 @@ static func make_ragdoll(parent: Node, m: Dictionary, impulse: Vector3, hit_part
 				var copy := mi.duplicate() as MeshInstance3D
 				body.add_child(copy)
 				copy.transform = mi.transform
-				var box_aabb := Transform3D(Basis.IDENTITY, mi.position) * mi.get_aabb()
+				var box_aabb := Transform3D(Basis.from_scale(mi.scale), mi.position) * mi.get_aabb()
 				aabb = box_aabb if first else aabb.merge(box_aabb)
 				first = false
 		var col := CollisionShape3D.new()

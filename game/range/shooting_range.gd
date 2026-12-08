@@ -1,4 +1,6 @@
 extends Node3D
+
+const PortWorld := preload("res://game/port_world.gd")
 ## Shooting range: hinged pop-up targets in the lanes and strafing training bots
 ## in the open yard. Anything shootable carries meta "hit_target" pointing to an
 ## object with take_hit(damage, head_mult, pos, normal, shape) -> Dictionary.
@@ -111,9 +113,9 @@ func _ready() -> void:
 	for dist in [20.0, 27.0, 34.0]:
 		for tx in [19.5, 22.0, 24.5]:
 			_make_target(Vector3(tx, 0.0, dist))
-	_make_bot(Vector3(0.0, 0.1, 32.0), -7.0, 9.0)
-	_make_bot(Vector3(4.0, 0.1, 37.0), -7.0, 9.0)
-	_make_bot(Vector3(-3.0, 0.1, 41.0), -7.0, 9.0)
+	PortWorld.merge_boxes(self)
+	# (Strafing training dummies removed: they looked like extra enemy bots.
+	#  Practice mode's hostile bots replace them.)
 
 
 func _process(delta: float) -> void:
@@ -130,14 +132,7 @@ func _mat(c: Color, metallic: float = 0.2, rough: float = 0.6) -> ShaderMaterial
 
 
 func _mesh_box(parent: Node3D, pos: Vector3, size: Vector3, mat: Material) -> void:
-	var mi := MeshInstance3D.new()
-	var bm := BoxMesh.new()
-	bm.size = size
-	mi.mesh = bm
-	mi.position = pos
-	mi.material_override = mat
-	parent.add_child(mi)
-	mi.set_instance_shader_parameter("box_size", size)
+	PortWorld.make_box(parent, pos, size, mat)
 
 
 func _make_target(base: Vector3) -> void:
@@ -166,6 +161,7 @@ func _make_target(base: Vector3) -> void:
 	_mesh_box(pivot, Vector3(0, 1.22, 0), Vector3(0.24, 0.26, 0.03), plate)
 	_mesh_box(pivot, Vector3(0, 0.72, -0.017), Vector3(0.22, 0.22, 0.005), ring)
 	_mesh_box(pivot, Vector3(0, 1.22, -0.017), Vector3(0.1, 0.1, 0.005), ring)
+	PortWorld.merge_boxes(pivot)
 	var t := PopTarget.new()
 	t.pivot = pivot
 	t.body = body

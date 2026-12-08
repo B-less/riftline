@@ -34,6 +34,9 @@ var mats: Dictionary:
 var _castings: Array[Transform3D] = []
 var _bars: Array[Transform3D] = []
 var _posts: Array[Transform3D] = []
+# Static boxes merged per material (cuts hundreds of draw calls on phones).
+var _batching: bool = false
+var _batches: Dictionary = {}   # material -> Array of [Transform3D, size]
 
 # Auto quality detection (first launch only)
 var _auto_detect: bool = false
@@ -53,11 +56,14 @@ func _ready() -> void:
 	_make_noise_textures()
 	_make_materials()
 	_build_environment()
+	_batching = true
 	_build_ground_and_bounds()
 	_build_play_area()
 	_build_perimeter()
 	_build_props()
 	_build_cranes()
+	_batching = false
+	_flush_batches()
 	_build_backdrop()
 	_build_sea()
 	_build_effects()
@@ -225,22 +231,133 @@ func _make_materials() -> void:
 # GEOMETRY HELPERS
 # ==============================================================================
 
-func _apply_mat(mi: MeshInstance3D, mat: Material, size: Vector3) -> void:
-	mi.material_override = mat
-	if mat is ShaderMaterial and (mat as ShaderMaterial).shader == SURFACE_SHADER:
-		mi.set_instance_shader_parameter("box_size", size)
+static var _unit_cube: BoxMesh
+static var _box_variants: Dictionary = {}
+
+
+static func unit_cube() -> BoxMesh:
+	if _unit_cube == null:
+		_unit_cube = BoxMesh.new()
+		_unit_cube.size = Vector3.ONE
+	return _unit_cube
+
+
+## Material copy flagged for scaled unit cubes (edge wear reads the size from the transform).
+static func box_material(mat: Material) -> Material:
+	if not (mat is ShaderMaterial) or (mat as ShaderMaterial).shader != SURFACE_SHADER:
+		return mat
+	if _box_variants.has(mat):
+		return _box_variants[mat]
+	var v := (mat as ShaderMaterial).duplicate() as ShaderMaterial
+	v.set_shader_parameter("unit_box", true)
+	_box_variants[mat] = v
+	return v
+
+
+## A box of any size: shared unit cube mesh scaled by `size`.
+static func make_box(parent: Node3D, pos: Vector3, size: Vector3, mat: Material, rot_deg: Vector3 = Vector3.ZERO) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	mi.mesh = unit_cube()
+	mi.position = pos
+	mi.rotation_degrees = rot_deg
+	mi.scale = size
+	mi.material_override = box_material(mat)
+	parent.add_child(mi)
+	return mi
 
 
 func _visual_box(pos: Vector3, size: Vector3, mat: Material, rot_deg: Vector3 = Vector3.ZERO, parent: Node3D = null) -> MeshInstance3D:
-	var mi := MeshInstance3D.new()
-	var mesh := BoxMesh.new()
-	mesh.size = size
-	mi.mesh = mesh
-	mi.position = pos
-	mi.rotation_degrees = rot_deg
-	(parent if parent != null else self).add_child(mi)
-	_apply_mat(mi, mat, size)
-	return mi
+	if _batching:
+		var local := Transform3D(Basis.from_euler(rot_deg * (PI / 180.0)).scaled(size), pos)
+		var xf := (parent.transform * local) if parent != null else local
+		if not _batches.has(mat):
+			_batches[mat] = []
+		(_batches[mat] as Array).append([xf, size])
+		return null
+	return make_box(parent if parent != null else self, pos, size, mat, rot_deg)
+
+
+const _FACES := [
+	[Vector3(1, 0, 0), Vector3(0, 1, 0), Vector3(0, 0, 1)],
+	[Vector3(-1, 0, 0), Vector3(0, 1, 0), Vector3(0, 0, -1)],
+	[Vector3(0, 1, 0), Vector3(0, 0, 1), Vector3(1, 0, 0)],
+	[Vector3(0, -1, 0), Vector3(0, 0, 1), Vector3(-1, 0, 0)],
+	[Vector3(0, 0, 1), Vector3(0, 1, 0), Vector3(-1, 0, 0)],
+	[Vector3(0, 0, -1), Vector3(0, 1, 0), Vector3(1, 0, 0)],
+]
+
+
+## Builds one mesh from many boxes. items: [Transform3D (incl. scale), size].
+static func build_box_mesh(items: Array) -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st.set_custom_format(0, SurfaceTool.CUSTOM_RGB_FLOAT)
+	st.set_custom_format(1, SurfaceTool.CUSTOM_RGB_FLOAT)
+	if true:
+		for item: Array in items:
+			var xf: Transform3D = item[0]
+			var size: Vector3 = item[1]
+			var rot := xf.basis.orthonormalized()
+			var size_c := Color(size.x, size.y, size.z)
+			for face: Array in _FACES:
+				var n: Vector3 = face[0]
+				var u: Vector3 = face[1]
+				var v: Vector3 = face[2]
+				var c := n * 0.5
+				var corners := [c - u * 0.5 - v * 0.5, c + u * 0.5 - v * 0.5, c + u * 0.5 + v * 0.5, c - u * 0.5 + v * 0.5]
+				var wn := (rot * n).normalized()
+				for idx in [0, 2, 1, 0, 3, 2]:
+					var lv: Vector3 = corners[idx]
+					st.set_normal(wn)
+					st.set_custom(0, size_c)
+					st.set_custom(1, Color(lv.x * size.x, lv.y * size.y, lv.z * size.z))
+					st.add_vertex(xf * lv)
+	return st.commit()
+
+
+func _flush_batches() -> void:
+	for mat: Material in _batches.keys():
+		var mi := MeshInstance3D.new()
+		mi.mesh = build_box_mesh(_batches[mat])
+		mi.material_override = merged_material(mat)
+		add_child(mi)
+	_batches.clear()
+
+
+static var _merged_variants: Dictionary = {}
+
+
+static func merged_material(mat: Material) -> Material:
+	if not (mat is ShaderMaterial) or (mat as ShaderMaterial).shader != SURFACE_SHADER:
+		return mat
+	if _merged_variants.has(mat):
+		return _merged_variants[mat]
+	var v := (mat as ShaderMaterial).duplicate() as ShaderMaterial
+	v.set_shader_parameter("merged", true)
+	_merged_variants[mat] = v
+	return v
+
+
+## Merges the unit-cube box children of `node` into one mesh per material.
+static func merge_boxes(node: Node3D) -> void:
+	var groups := {}
+	var shadows := {}
+	for c in node.get_children():
+		if c is MeshInstance3D and (c as MeshInstance3D).mesh == _unit_cube and (c as MeshInstance3D).visible:
+			var mi := c as MeshInstance3D
+			var mat := mi.material_override
+			if not groups.has(mat):
+				groups[mat] = []
+				shadows[mat] = mi.cast_shadow
+			(groups[mat] as Array).append([mi.transform, mi.scale.abs()])
+			node.remove_child(mi)
+			mi.queue_free()
+	for mat: Material in groups.keys():
+		var merged := MeshInstance3D.new()
+		merged.mesh = build_box_mesh(groups[mat])
+		merged.material_override = merged_material(mat)
+		merged.cast_shadow = shadows[mat]
+		node.add_child(merged)
 
 
 func _surface_tag(mat: Material) -> String:
@@ -572,7 +689,7 @@ func _build_perimeter() -> void:
 		_visual_box(Vector3(55.42, 8.5, wz), Vector3(0.08, 1.2, 8.0), _mats["glass"])
 
 
-func _container_multimesh(xforms: Array[Transform3D], colors: Array[Color]) -> void:
+func _container_multimesh(xforms: Array[Transform3D], colors: Array[Color]) -> MultiMeshInstance3D:
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
 	mm.use_colors = true
@@ -587,6 +704,7 @@ func _container_multimesh(xforms: Array[Transform3D], colors: Array[Color]) -> v
 	mmi.multimesh = mm
 	mmi.material_override = _mats["container_tint"]
 	add_child(mmi)
+	return mmi
 
 
 # ==============================================================================
@@ -706,28 +824,36 @@ func _build_backdrop() -> void:
 				colors.append(CONTAINER_COLORS[rng.randi() % CONTAINER_COLORS.size()])
 			cz += CONTAINER_SIZE.z + 0.3
 
+	var yards := _container_multimesh(xforms, colors)
+	yards.add_to_group("far_detail")
+	xforms = []
+	colors = []
+
 	# Cargo ship moored out in the harbour
 	var ship_z := 150.0
 	var hull_mat := _surface(2, {
 		"base_color": Color(0.12, 0.12, 0.13), "base_color_b": Color(0.10, 0.10, 0.11),
 		"metallic_base": 0.4, "roughness_base": 0.5, "rust_amount": 0.3, "dirt_amount": 0.3,
 	})
-	_visual_box(Vector3(10.0, 4.0, ship_z), Vector3(170.0, 12.0, 28.0), hull_mat)
-	_visual_box(Vector3(10.0, -1.0, ship_z), Vector3(170.4, 3.0, 28.4), _mats["steel_red"])
-	_visual_box(Vector3(-62.0, 18.0, ship_z), Vector3(14.0, 16.0, 24.0), _mats["white_paint"])
-	_visual_box(Vector3(-62.0, 22.0, ship_z - 12.1), Vector3(13.0, 2.0, 0.2), _mats["glass"])
+	for n in [
+		_visual_box(Vector3(10.0, 4.0, ship_z), Vector3(170.0, 12.0, 28.0), hull_mat),
+		_visual_box(Vector3(10.0, -1.0, ship_z), Vector3(170.4, 3.0, 28.4), _mats["steel_red"]),
+		_visual_box(Vector3(-62.0, 18.0, ship_z), Vector3(14.0, 16.0, 24.0), _mats["white_paint"]),
+		_visual_box(Vector3(-62.0, 22.0, ship_z - 12.1), Vector3(13.0, 2.0, 0.2), _mats["glass"]),
+	]:
+		(n as Node).add_to_group("far_detail")
 	for sx in range(-50, 90, 7):
 		var h2 := rng.randi_range(2, 5)
 		for sz in [-9.0, -6.0, -3.0, 0.0, 3.0, 6.0, 9.0]:
 			for lvl in h2:
 				xforms.append(Transform3D(rot, Vector3(float(sx), 10.0 + CONTAINER_SIZE.y * (0.5 + lvl), ship_z + sz)))
 				colors.append(CONTAINER_COLORS[rng.randi() % CONTAINER_COLORS.size()])
-	_container_multimesh(xforms, colors)
+	_container_multimesh(xforms, colors).add_to_group("far_detail")
 
 	# Distant warehouses
-	_visual_box(Vector3(-20.0, 9.0, -105.0), Vector3(80.0, 18.0, 30.0), _mats["wall_metal"])
-	_visual_box(Vector3(60.0, 12.0, -110.0), Vector3(50.0, 24.0, 30.0), _mats["wall_metal"])
-	_visual_box(Vector3(-95.0, 7.0, -40.0), Vector3(30.0, 14.0, 60.0), _mats["wall_metal"])
+	_visual_box(Vector3(-20.0, 9.0, -105.0), Vector3(80.0, 18.0, 30.0), _mats["wall_metal"]).add_to_group("far_detail")
+	_visual_box(Vector3(60.0, 12.0, -110.0), Vector3(50.0, 24.0, 30.0), _mats["wall_metal"]).add_to_group("far_detail")
+	_visual_box(Vector3(-95.0, 7.0, -40.0), Vector3(30.0, 14.0, 60.0), _mats["wall_metal"]).add_to_group("far_detail")
 
 
 func _build_sea() -> void:
@@ -824,30 +950,38 @@ func _apply_navmesh(nm: NavigationMesh) -> void:
 func apply_quality(q: int, save: bool = true) -> void:
 	quality = clampi(q, Quality.LOW, Quality.HIGH)
 	var vp := get_viewport()
+	var far := 450.0
 	match quality:
 		Quality.LOW:
-			sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
-			sun.directional_shadow_max_distance = 35.0
-			RenderingServer.directional_shadow_atlas_set_size(1024, true)
+			# Built for weak GPUs (PowerVR GE8300, Mali-G52 class): no shadows,
+			# reduced resolution, no far scenery, cheap shader path.
+			sun.shadow_enabled = false
 			vp.msaa_3d = Viewport.MSAA_DISABLED
 			vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR
-			vp.scaling_3d_scale = 0.72
+			vp.scaling_3d_scale = 0.6
 			env.glow_enabled = false
+			env.fog_density = 0.011
 			probe.visible = false
 			dust.emitting = false
 			dust.visible = false
+			far = 140.0
 		Quality.MEDIUM:
-			sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
-			sun.directional_shadow_max_distance = 60.0
+			sun.shadow_enabled = true
+			sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
+			sun.directional_shadow_max_distance = 40.0
 			RenderingServer.directional_shadow_atlas_set_size(2048, true)
-			vp.msaa_3d = Viewport.MSAA_2X
+			vp.msaa_3d = Viewport.MSAA_DISABLED
 			vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR
-			vp.scaling_3d_scale = 0.85
+			vp.scaling_3d_scale = 0.8
 			env.glow_enabled = true
+			env.fog_density = 0.0032
 			probe.visible = true
 			dust.visible = true
 			dust.emitting = true
+			far = 350.0
 		Quality.HIGH:
+			sun.shadow_enabled = true
+			env.fog_density = 0.0032
 			sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
 			sun.directional_shadow_max_distance = 100.0
 			RenderingServer.directional_shadow_atlas_set_size(4096, true)
@@ -859,17 +993,33 @@ func apply_quality(q: int, save: bool = true) -> void:
 			dust.visible = true
 			dust.emitting = true
 	RenderingServer.global_shader_parameter_set("rl_detail", float(quality))
+	for n in get_tree().get_nodes_in_group("far_detail"):
+		(n as Node3D).visible = quality != Quality.LOW
+	if player != null and player.get("camera") != null:
+		(player.get("camera") as Camera3D).far = far
 	if save:
 		var cfg := ConfigFile.new()
 		cfg.set_value("graphics", "quality", quality)
+		cfg.set_value("graphics", "version", 2)
 		cfg.save(SETTINGS_PATH)
 	quality_changed.emit(quality)
 
 
+static func is_weak_gpu() -> bool:
+	var a := RenderingServer.get_video_adapter_name().to_lower()
+	for tag in ["powervr", "mali-4", "mali-t", "mali-g31", "mali-g51", "mali-g52", "mali-g57",
+			"adreno (tm) 3", "adreno (tm) 4", "adreno (tm) 50", "adreno (tm) 51", "adreno (tm) 60"]:
+		if a.contains(tag):
+			return true
+	return false
+
+
 func _load_quality() -> void:
 	var cfg := ConfigFile.new()
-	if cfg.load(SETTINGS_PATH) == OK and cfg.has_section_key("graphics", "quality"):
+	if cfg.load(SETTINGS_PATH) == OK and int(cfg.get_value("graphics", "version", 1)) >= 2:
 		apply_quality(int(cfg.get_value("graphics", "quality")), false)
+	elif is_weak_gpu():
+		apply_quality(Quality.LOW, true)
 	else:
 		apply_quality(Quality.MEDIUM, false)
 		_auto_detect = true

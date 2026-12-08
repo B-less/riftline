@@ -1,4 +1,6 @@
 extends RefCounted
+
+const PortWorld := preload("res://game/port_world.gd")
 ## Builds the procedural first-person weapons and gloved hands.
 ## Coordinates: metres, gun points down -Z, +Y up, +X right.
 ## Every model returns {"root", "parts", "markers"}; animated parts are
@@ -61,17 +63,8 @@ func _init(p_world: Node) -> void:
 # ------------------------------------------------------------------------------
 
 func box(parent: Node3D, pos: Vector3, size: Vector3, mat_key: String, rot: Vector3 = Vector3.ZERO) -> MeshInstance3D:
-	var mi := MeshInstance3D.new()
-	var mesh := BoxMesh.new()
-	mesh.size = size
-	mi.mesh = mesh
-	mi.position = pos
-	mi.rotation_degrees = rot
-	mi.material_override = m[mat_key]
+	var mi := PortWorld.make_box(parent, pos, size, m[mat_key], rot)
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	parent.add_child(mi)
-	if m[mat_key] is ShaderMaterial:
-		mi.set_instance_shader_parameter("box_size", size)
 	return mi
 
 
@@ -133,6 +126,9 @@ func hand(parent: Node3D, part_name: String, pos: Vector3, rot: Vector3, side: f
 
 
 func _finish(root: Node3D, parts: Dictionary) -> Dictionary:
+	# One draw call per material per part instead of one per box.
+	for pn: String in parts.keys():
+		PortWorld.merge_boxes(parts[pn] as Node3D)
 	var markers := {}
 	for mk in root.find_children("*", "Marker3D", true, false):
 		markers[mk.name] = mk
