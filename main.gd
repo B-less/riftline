@@ -1,58 +1,32 @@
 extends Node3D
 
+const PortWorldScript := preload("res://game/port_world.gd")
+
 var player: PlayerController
 var touch_hud: TouchHUD
-var map: GreyboxPortMap
+var world: PortWorldScript
 
 func _ready() -> void:
-	_setup_environment()
-	_setup_map()
+	_setup_world()
 	_setup_player()
 	_setup_hud()
 
-func _setup_environment() -> void:
-	var world_env := WorldEnvironment.new()
-	world_env.name = "WorldEnvironment"
-	var env := Environment.new()
-	env.background_mode = Environment.BG_SKY
-	var sky := Sky.new()
-	var sky_mat := ProceduralSkyMaterial.new()
-	sky_mat.sky_top_color = Color(0.24, 0.40, 0.62)
-	sky_mat.sky_horizon_color = Color(0.86, 0.66, 0.46)
-	sky_mat.ground_bottom_color = Color(0.14, 0.14, 0.16)
-	sky_mat.ground_horizon_color = Color(0.42, 0.36, 0.32)
-	sky.sky_material = sky_mat
-	env.sky = sky
-	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	env.ambient_light_energy = 0.65
-	env.tonemap_mode = Environment.TONE_MAPPER_ACES
-	world_env.environment = env
-	add_child(world_env)
-
-	var sun := DirectionalLight3D.new()
-	sun.name = "SunLight"
-	sun.rotation_degrees = Vector3(-28.0, 42.0, 0.0)
-	sun.light_color = Color(1.0, 0.88, 0.72)
-	sun.light_energy = 1.65
-	sun.shadow_enabled = true
-	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
-	sun.directional_shadow_max_distance = 90.0
-	add_child(sun)
-
-func _setup_map() -> void:
-	map = GreyboxPortMap.new()
-	map.name = "GreyboxPortMap"
-	add_child(map)
+func _setup_world() -> void:
+	world = PortWorldScript.new()
+	world.name = "PortWorld"
+	add_child(world)
 
 func _setup_player() -> void:
 	player = PlayerController.new()
 	player.name = "Player"
 	player.position = Vector3(0.0, 0.1, 4.0)
 	add_child(player)
+	world.player = player
 
 func _setup_hud() -> void:
 	touch_hud = TouchHUD.new()
 	touch_hud.name = "TouchHUD"
+	touch_hud.world = world
 	add_child(touch_hud)
 	touch_hud.setup(player, player.ctrl_config)
 
@@ -1185,6 +1159,7 @@ class TouchHUD extends CanvasLayer:
 
 	var player: PlayerController
 	var controls_config: ControlsConfig
+	var world: PortWorldScript
 
 	var _joystick: VirtualJoystick
 	var _buttons: Dictionary = {}
@@ -1363,6 +1338,27 @@ class TouchHUD extends CanvasLayer:
 			gyro_label.text = "Gyro Sensitivity: %.2f" % v
 		)
 		vbox.add_child(gyro_slider)
+
+		if world != null:
+			var gfx_row := HBoxContainer.new()
+			gfx_row.add_theme_constant_override("separation", 10)
+			vbox.add_child(gfx_row)
+			var gfx_label := Label.new()
+			gfx_label.text = "Graphics"
+			gfx_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			gfx_row.add_child(gfx_label)
+			var gfx_opt := OptionButton.new()
+			gfx_opt.custom_minimum_size = Vector2(170, 44)
+			for qname: String in PortWorldScript.QUALITY_NAMES:
+				gfx_opt.add_item(qname)
+			gfx_opt.select(world.quality)
+			gfx_opt.item_selected.connect(func(idx: int) -> void:
+				world.apply_quality(idx, true)
+			)
+			world.quality_changed.connect(func(q: int) -> void:
+				gfx_opt.select(q)
+			)
+			gfx_row.add_child(gfx_opt)
 
 		var hbox := HBoxContainer.new()
 		hbox.add_theme_constant_override("separation", 10)
@@ -1638,154 +1634,3 @@ class TouchHUD extends CanvasLayer:
 			state_str,
 			"YES" if player.is_on_floor() else "NO"
 		]
-
-
-# ==============================================================================
-# GREYBOX PORT MAP
-# ==============================================================================
-
-class GreyboxPortMap extends Node3D:
-	var _mat_ground: StandardMaterial3D
-	var _mat_container_a: StandardMaterial3D
-	var _mat_container_b: StandardMaterial3D
-	var _mat_concrete: StandardMaterial3D
-	var _mat_ramp: StandardMaterial3D
-	var _mat_accent: StandardMaterial3D
-
-	func _ready() -> void:
-		_create_materials()
-		_build_ground_and_perimeter()
-		_build_vault_parkour_course()
-		_build_shipping_containers()
-		_build_sloped_ramps()
-		_build_warehouse_with_pillars()
-		_build_dock_crane_and_range()
-		_build_inspect_booth()
-
-	func _make_grid_texture(base_col: Color, line_col: Color) -> ImageTexture:
-		var tex_size := 128
-		var img := Image.create(tex_size, tex_size, false, Image.FORMAT_RGBA8)
-		img.fill(base_col)
-		for i in range(tex_size):
-			img.set_pixel(i, 0, line_col)
-			img.set_pixel(i, 1, line_col)
-			img.set_pixel(0, i, line_col)
-			img.set_pixel(1, i, line_col)
-		return ImageTexture.create_from_image(img)
-
-	func _create_materials() -> void:
-		_mat_ground = StandardMaterial3D.new()
-		_mat_ground.albedo_texture = _make_grid_texture(Color(0.24, 0.25, 0.27), Color(0.32, 0.34, 0.37))
-		_mat_ground.uv1_triplanar = true
-		_mat_ground.uv1_scale = Vector3(0.5, 0.5, 0.5)
-		_mat_ground.roughness = 0.88
-
-		_mat_container_a = StandardMaterial3D.new()
-		_mat_container_a.albedo_texture = _make_grid_texture(Color(0.52, 0.23, 0.19), Color(0.40, 0.16, 0.13))
-		_mat_container_a.uv1_triplanar = true
-		_mat_container_a.roughness = 0.72
-
-		_mat_container_b = StandardMaterial3D.new()
-		_mat_container_b.albedo_texture = _make_grid_texture(Color(0.19, 0.34, 0.44), Color(0.14, 0.25, 0.33))
-		_mat_container_b.uv1_triplanar = true
-		_mat_container_b.roughness = 0.72
-
-		_mat_concrete = StandardMaterial3D.new()
-		_mat_concrete.albedo_texture = _make_grid_texture(Color(0.45, 0.46, 0.47), Color(0.35, 0.36, 0.37))
-		_mat_concrete.uv1_triplanar = true
-		_mat_concrete.roughness = 0.85
-
-		_mat_ramp = StandardMaterial3D.new()
-		_mat_ramp.albedo_texture = _make_grid_texture(Color(0.36, 0.42, 0.36), Color(0.50, 0.62, 0.45))
-		_mat_ramp.uv1_triplanar = true
-		_mat_ramp.roughness = 0.65
-
-		_mat_accent = StandardMaterial3D.new()
-		_mat_accent.albedo_texture = _make_grid_texture(Color(0.76, 0.56, 0.18), Color(0.55, 0.38, 0.10))
-		_mat_accent.uv1_triplanar = true
-		_mat_accent.roughness = 0.60
-
-	func _add_box(pos: Vector3, box_size: Vector3, mat: Material, rot_deg: Vector3 = Vector3.ZERO) -> StaticBody3D:
-		var body := StaticBody3D.new()
-		body.position = pos
-		body.rotation_degrees = rot_deg
-		add_child(body)
-
-		var mesh_inst := MeshInstance3D.new()
-		var box_mesh := BoxMesh.new()
-		box_mesh.size = box_size
-		mesh_inst.mesh = box_mesh
-		mesh_inst.material_override = mat
-		body.add_child(mesh_inst)
-
-		var col := CollisionShape3D.new()
-		var shape := BoxShape3D.new()
-		shape.size = box_size
-		col.shape = shape
-		body.add_child(col)
-		return body
-
-	func _build_ground_and_perimeter() -> void:
-		_add_box(Vector3(0.0, -0.5, 0.0), Vector3(110.0, 1.0, 110.0), _mat_ground)
-		_add_box(Vector3(0.0, 2.0, -55.0), Vector3(112.0, 4.0, 1.5), _mat_concrete)
-		_add_box(Vector3(0.0, 2.0, 55.0), Vector3(112.0, 4.0, 1.5), _mat_concrete)
-		_add_box(Vector3(-55.0, 2.0, 0.0), Vector3(1.5, 4.0, 110.0), _mat_concrete)
-		_add_box(Vector3(55.0, 2.0, 0.0), Vector3(1.5, 4.0, 110.0), _mat_concrete)
-
-	func _build_vault_parkour_course() -> void:
-		_add_box(Vector3(-3.0, 0.45, -6.0), Vector3(4.0, 0.90, 0.6), _mat_accent)
-		_add_box(Vector3(3.0, 0.65, -6.0), Vector3(4.0, 1.30, 0.6), _mat_accent)
-		_add_box(Vector3(0.0, 0.80, -10.5), Vector3(5.0, 1.60, 0.7), _mat_concrete)
-
-		_add_box(Vector3(-8.5, 1.75, -8.5), Vector3(4.5, 1.0, 4.0), _mat_concrete)
-		_add_box(Vector3(-10.5, 0.75, -8.5), Vector3(0.5, 1.5, 4.0), _mat_concrete)
-		_add_box(Vector3(-6.5, 0.75, -8.5), Vector3(0.5, 1.5, 4.0), _mat_concrete)
-
-	func _build_shipping_containers() -> void:
-		_add_box(Vector3(14.0, 1.25, -14.0), Vector3(2.5, 2.5, 6.2), _mat_container_a)
-		_add_box(Vector3(14.0, 3.75, -14.0), Vector3(2.5, 2.5, 6.2), _mat_container_b)
-		_add_box(Vector3(12.0, 0.55, -11.5), Vector3(1.5, 1.1, 1.5), _mat_accent)
-		_add_box(Vector3(14.0, 1.25, -8.5), Vector3(2.4, 2.5, 2.4), _mat_container_b)
-
-		_add_box(Vector3(-18.0, 1.25, -18.0), Vector3(6.2, 2.5, 2.5), _mat_container_b)
-		_add_box(Vector3(-22.0, 1.25, -23.0), Vector3(2.5, 2.5, 6.2), _mat_container_a)
-		_add_box(Vector3(-14.0, 1.25, -24.0), Vector3(2.5, 2.5, 6.2), _mat_container_b)
-		_add_box(Vector3(-18.0, 3.75, -22.5), Vector3(6.2, 2.5, 2.5), _mat_container_a)
-
-	func _build_sloped_ramps() -> void:
-		_add_box(Vector3(24.0, 2.2, 4.0), Vector3(8.0, 4.4, 8.0), _mat_concrete)
-		_add_box(Vector3(24.0, 1.9, -7.2), Vector3(5.5, 0.4, 15.0), _mat_ramp, Vector3(16.0, 0.0, 0.0))
-		_add_box(Vector3(19.0, 0.65, 6.5), Vector3(2.2, 1.3, 2.2), _mat_accent)
-		_add_box(Vector3(19.0, 1.35, 3.8), Vector3(2.2, 2.7, 2.2), _mat_accent)
-		_add_box(Vector3(19.0, 2.00, 1.0), Vector3(2.2, 4.0, 2.2), _mat_accent)
-
-		_add_box(Vector3(0.0, 1.6, -26.0), Vector3(7.0, 3.2, 6.0), _mat_concrete)
-		_add_box(Vector3(0.0, 1.4, -17.5), Vector3(5.0, 0.4, 12.0), _mat_ramp, Vector3(-15.0, 0.0, 0.0))
-
-	func _build_warehouse_with_pillars() -> void:
-		var wx := -34.0
-		var wz := 10.0
-		_add_box(Vector3(wx, 4.4, wz), Vector3(16.0, 0.5, 22.0), _mat_concrete)
-		_add_box(Vector3(wx - 7.75, 2.1, wz), Vector3(0.5, 4.2, 22.0), _mat_concrete)
-		_add_box(Vector3(wx, 2.1, wz + 10.75), Vector3(16.0, 4.2, 0.5), _mat_concrete)
-		for pz in [-6.0, 0.0, 6.0]:
-			_add_box(Vector3(wx + 2.5, 2.1, wz + pz), Vector3(0.9, 4.2, 0.9), _mat_accent)
-			_add_box(Vector3(wx - 2.5, 2.1, wz + pz), Vector3(0.9, 4.2, 0.9), _mat_accent)
-		_add_box(Vector3(wx + 9.5, 2.1, wz + 2.0), Vector3(3.2, 0.4, 16.0), _mat_ramp, Vector3(15.5, 0.0, 0.0))
-
-	func _build_dock_crane_and_range() -> void:
-		_add_box(Vector3(16.0, 0.6, 26.0), Vector3(0.5, 1.2, 24.0), _mat_concrete)
-		_add_box(Vector3(28.0, 0.6, 26.0), Vector3(0.5, 1.2, 24.0), _mat_concrete)
-		_add_box(Vector3(22.0, 1.8, 39.0), Vector3(12.5, 3.6, 1.0), _mat_container_a)
-		for dist in [20.0, 27.0, 34.0]:
-			_add_box(Vector3(19.5, 0.9, dist), Vector3(0.8, 1.8, 0.2), _mat_accent)
-			_add_box(Vector3(24.5, 0.9, dist), Vector3(0.8, 1.8, 0.2), _mat_accent)
-
-		_add_box(Vector3(-14.0, 7.0, -44.0), Vector3(1.2, 14.0, 1.2), _mat_container_a)
-		_add_box(Vector3(2.0, 7.0, -44.0), Vector3(1.2, 14.0, 1.2), _mat_container_a)
-		_add_box(Vector3(-6.0, 14.2, -44.0), Vector3(22.0, 1.4, 1.8), _mat_accent)
-
-	func _build_inspect_booth() -> void:
-		_add_box(Vector3(-12.0, 0.25, 14.0), Vector3(6.0, 0.5, 6.0), _mat_concrete)
-		_add_box(Vector3(-12.0, 1.9, 16.8), Vector3(6.0, 3.2, 0.4), _mat_container_b)
-		_add_box(Vector3(-12.0, 3.6, 14.0), Vector3(6.0, 0.3, 6.0), _mat_concrete)

@@ -16,3 +16,10 @@ pointing/emulate_mouse_from_touch=true
 [rendering]
 renderer/rendering_method="mobile"
 textures/vram_compression/import_etc2_astc=true
+
+[shader_globals]
+
+rl_detail={
+"type": "float",
+"value": 1.0
+}
