@@ -18,6 +18,7 @@ const Catalog := preload("res://game/weapons/gun_catalog.gd")
 const UI := preload("res://game/ui/ui_theme.gd")
 const Evo := preload("res://game/evo/evo.gd")
 const EvoFx := preload("res://game/evo/evo_fx.gd")
+const EvoKit := preload("res://game/evo/evo_kit.gd")
 
 const PROFILE := "user://profile.cfg"
 const MODES := {
@@ -714,7 +715,10 @@ func _rebuild_preview() -> void:
 	_preview_soldier.rotation_degrees.y = 200.0
 	var gun_name := String((Catalog.GUNS[primary] as Dictionary)["name"])
 	var lv := Evo.level(primary)
-	EvoFx.apply_skin(_preview_soldier.get("gun_mesh"), primary, lv)
+	var gm: MeshInstance3D = _preview_soldier.get("gun_mesh")
+	EvoFx.apply_skin(gm, primary, lv)
+	if gm != null:
+		EvoKit.rebuild(primary, lv, gm.owner if gm.owner is Node3D else gm.get_parent())
 	if _preview_spirit != null:
 		_preview_spirit.queue_free()
 		_preview_spirit = null

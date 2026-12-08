@@ -51,6 +51,41 @@ static func gun_set(p: Dictionary) -> Dictionary:
 	}
 
 
+## Evo max-level reloads: the same choreography and timing as the normal
+## reload, plus themed moments (mag out / mag in / bolt) and a show-off tilt at
+## the end while the kit's wings, hood or mane flare open.
+static func evo_reload(p: Dictionary, empty: bool) -> Dictionary:
+	var c := _reload(p, empty)
+	var tracks: Dictionary = c["tracks"]
+	var events: Array = c["events"]
+	var length: float = c["length"]
+	var pistol: bool = p.get("pistol", false)
+	var root: Array = []
+	var cut := 1.62 if not empty else 2.08
+	for key: Array in tracks["root"]:
+		if float(key[0]) <= cut + 0.001:
+			root.append(key)
+	if empty and not pistol:
+		root.append_array([
+			k(2.26, Vector3(-0.004, 0.012, 0.0), Vector3(4, 10, -26), "out"),
+			k(2.6, Z),
+		])
+	else:
+		root.append_array([
+			k(1.8, Vector3(-0.004, 0.012, 0.0), Vector3(5, 8, -28), "out"),
+			k(length, Z),
+		])
+	tracks["root"] = root
+	events.append_array([[0.12, "evo_kit_open"], [length - 0.35, "evo_kit_close"], [1.47, "evo_mag_in"]])
+	if empty:
+		events.append([0.24, "evo_mag_out"])
+		if not pistol:
+			events.append([2.04, "evo_bolt"])
+	else:
+		events.append([0.4, "evo_mag_out"])
+	return clip(String(c["name"]), length, tracks, events)
+
+
 static func _reload(p: Dictionary, empty: bool) -> Dictionary:
 	var lm: Vector3 = p["lh_to_mag"]
 	var lb: Vector3 = p["lh_to_bolt"]

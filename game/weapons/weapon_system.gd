@@ -14,6 +14,7 @@ const Catalog := preload("res://game/weapons/gun_catalog.gd")
 const GunModel := preload("res://game/weapons/gun_model.gd")
 const Evo := preload("res://game/evo/evo.gd")
 const EvoFx := preload("res://game/evo/evo_fx.gd")
+const EvoKit := preload("res://game/evo/evo_kit.gd")
 
 ## Primary, secondary, melee.
 var loadout: Array[String] = ["ar", "pistol", "knife"]
@@ -167,6 +168,8 @@ var models: RefCounted
 var camo: String = "Factory"
 var evo_fx: Node   # EvoFx (themed tracers, impacts, kill effects, spirits)
 var _evo_surge: float = 0.0
+var _evo_flex: float = 0.0
+var _evo_flex_target: float = 0.0
 
 
 func set_camo(camo_name: String) -> void:
@@ -297,6 +300,22 @@ func _apply_evo(w: Dictionary) -> void:
 	w.erase("evo_trail")
 	w["evo_mat"] = EvoFx.apply_skin(mesh, id, lv)
 	(w["clips"] as Dictionary).erase("evo_inspect")
+	# Armour kit on the gun (and crystal plates on the magazine).
+	if mesh != null:
+		var glb: Node3D = mesh.owner if mesh.owner is Node3D else mesh.get_parent()
+		w["evo_kit"] = EvoKit.rebuild(id, lv, glb, (model["parts"] as Dictionary).get("mag"))
+	# Evo reloads at max level (same timing as the normal ones).
+	var clips: Dictionary = w["clips"]
+	if not clips.has("reload_tac_base") and clips.has("reload_tac"):
+		clips["reload_tac_base"] = clips["reload_tac"]
+		clips["reload_empty_base"] = clips["reload_empty"]
+	if clips.has("reload_tac_base"):
+		clips["reload_tac"] = clips["reload_tac_base"]
+		clips["reload_empty"] = clips["reload_empty_base"]
+		if lv >= 7 and def.has("profile") and def.get("action", "") != "pump":
+			var prof: Dictionary = def["profile"]
+			clips["reload_tac"] = Clips.retime(Clips.evo_reload(prof, false), float(def["tac_time"]))
+			clips["reload_empty"] = Clips.retime(Clips.evo_reload(prof, true), float(def["empty_time"]))
 	# Muzzle flash takes the Evo colour from level 2.
 	var flash: Node3D = w.get("flash")
 	if flash != null:
@@ -333,12 +352,31 @@ func _evo_summon() -> void:
 	_evo_surge = 1.0
 
 
+## Themed burst during Evo reloads: lightning, embers, venom or frost.
+func _evo_moment(at: Node3D, strong: bool, muzzle: bool = false) -> void:
+	if evo_fx == null or at == null:
+		return
+	var id := String(current()["def"]["id"])
+	var dir := -camera.global_basis.z if muzzle else camera.global_basis.y * -0.3 - camera.global_basis.z * 0.2
+	evo_fx.flare(at.global_position, dir, id, strong)
+	_evo_surge = 1.0 if strong else maxf(_evo_surge, 0.6)
+	_play_sound(evo_fx.call("moment_sound", id), -4.0 if strong else -7.0)
+
+
 func _update_evo(delta: float) -> void:
 	var w := current()
 	var lv := int(w.get("evo", 0))
 	if lv <= 0:
 		return
 	_evo_surge = maxf(0.0, _evo_surge - delta * 0.9)
+	if action_kind == "":
+		_evo_flex_target = 0.0
+	_evo_flex = move_toward(_evo_flex, _evo_flex_target, delta * (5.0 if _evo_flex_target > _evo_flex else 2.5))
+	var kit: Node3D = w.get("evo_kit")
+	if kit != null and is_instance_valid(kit):
+		var eased := _evo_flex * _evo_flex * (3.0 - 2.0 * _evo_flex)
+		EvoKit.set_flex(kit, eased)
+		EvoKit.set_flare(kit, _evo_surge)
 	var mat: ShaderMaterial = w.get("evo_mat")
 	if mat != null:
 		mat.set_shader_parameter("surge", _evo_surge * _evo_surge)
@@ -705,6 +743,18 @@ func _on_event(ev: String) -> void:
 			_melee(true)
 		"evo_summon":
 			_evo_summon()
+			_evo_flex_target = 1.0
+		"evo_kit_open":
+			_evo_flex_target = 1.0
+		"evo_kit_close":
+			_evo_flex_target = 0.0
+		"evo_mag_out":
+			_evo_moment(parts["mag"] as Node3D, false)
+		"evo_mag_in":
+			_evo_moment(parts["mag"] as Node3D, true)
+		"evo_bolt":
+			var mz: Node3D = (w["model"]["markers"] as Dictionary).get("muzzle")
+			_evo_moment(mz, true, true)
 		"evo_roar":
 			_evo_surge = 1.0
 			_play_sound("evo_roar", -4.0)

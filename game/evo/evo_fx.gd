@@ -289,7 +289,15 @@ func impact(pos: Vector3, normal: Vector3, gun: String) -> void:
 		return
 	var p := _bursts[_burst_next]
 	_burst_next = (_burst_next + 1) % _bursts.size()
+	_reset_burst(p)
 	_fire_burst(p, pos, normal, gun)
+
+
+func _reset_burst(p: CPUParticles3D) -> void:
+	p.spread = 70.0
+	p.initial_velocity_min = 1.5
+	p.initial_velocity_max = 5.0
+	p.gravity = Vector3(0, -2.0, 0)
 
 
 func _fire_burst(p: CPUParticles3D, pos: Vector3, normal: Vector3, gun: String) -> void:
@@ -301,6 +309,52 @@ func _fire_burst(p: CPUParticles3D, pos: Vector3, normal: Vector3, gun: String) 
 	p.restart()
 
 
+## Themed burst for Evo reload moments: lightning sparks, embers, venom drips
+## or frost. `dir` is where it should spray.
+func flare(pos: Vector3, dir: Vector3, gun: String, strong: bool) -> void:
+	if not Evo.is_evo(gun):
+		return
+	var th := Evo.theme(gun)
+	var p: CPUParticles3D
+	if strong:
+		p = _big[_big_next]
+		_big_next = (_big_next + 1) % _big.size()
+	else:
+		p = _bursts[_burst_next]
+		_burst_next = (_burst_next + 1) % _bursts.size()
+	p.spread = 55.0 if strong else 80.0
+	match String(th["trail"]):
+		"spark":
+			p.gravity = Vector3.ZERO
+			p.initial_velocity_min = 1.5
+			p.initial_velocity_max = 4.5
+		"ember":
+			p.gravity = Vector3(0, 1.5, 0)
+			p.initial_velocity_min = 0.6
+			p.initial_velocity_max = 2.5
+		"bubble":
+			p.gravity = Vector3(0, -3.0, 0)
+			p.initial_velocity_min = 0.3
+			p.initial_velocity_max = 1.2
+		_:
+			p.gravity = Vector3(0, -0.8, 0)
+			p.initial_velocity_min = 0.4
+			p.initial_velocity_max = 2.0
+	_fire_burst(p, pos, dir, gun)
+
+
+## Sound for an Evo reload moment.
+func moment_sound(gun: String) -> String:
+	match String(Evo.theme(gun).get("animal", "")):
+		"wolf":
+			return "evo_zap"
+		"dragon":
+			return "evo_flame"
+		"viper":
+			return "evo_hiss"
+	return "evo_frost"
+
+
 ## Evo kill: a burst of the gun's colours, the spirit animal rising from the
 ## body (level 6+), the banner and a sound.
 func kill(pos: Vector3, gun: String, level: int, headshot: bool) -> void:
@@ -309,6 +363,7 @@ func kill(pos: Vector3, gun: String, level: int, headshot: bool) -> void:
 	var th := Evo.theme(gun)
 	var p := _big[_big_next]
 	_big_next = (_big_next + 1) % _big.size()
+	_reset_burst(p)
 	p.spread = 180.0
 	p.gravity = Vector3(0, 1.2, 0)
 	_fire_burst(p, pos, Vector3.UP, gun)

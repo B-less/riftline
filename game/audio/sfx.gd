@@ -425,6 +425,26 @@ func _build_library() -> void:
 		{"type": "sine", "start": 0.36, "decay": 0.35, "gain": 0.5, "freq": 1047.0},
 		{"type": "noise", "start": 0.36, "attack": 0.05, "decay": 0.3, "gain": 0.2, "lp": 8000.0, "hp": 3000.0},
 	])
+	# Evo reload moments.
+	_lib["evo_zap"] = _synth(0.5, [
+		{"type": "noise", "attack": 0.002, "decay": 0.06, "gain": 0.9, "hp": 2500.0},
+		{"type": "noise", "start": 0.05, "attack": 0.002, "decay": 0.05, "gain": 0.6, "hp": 3500.0},
+		{"type": "sine", "decay": 0.2, "gain": 0.3, "freq": 1800.0, "freq_end": 400.0},
+	])
+	_lib["evo_flame"] = _synth(0.7, [
+		{"type": "noise", "attack": 0.05, "hold": 0.1, "decay": 0.3, "gain": 0.8, "lp": 2500.0, "lp_end": 500.0},
+		{"type": "sine", "attack": 0.03, "decay": 0.25, "gain": 0.3, "freq": 110.0, "freq_end": 60.0},
+	])
+	_lib["evo_hiss"] = _synth(0.6, [
+		{"type": "noise", "attack": 0.04, "hold": 0.12, "decay": 0.25, "gain": 0.6, "hp": 4000.0},
+		{"type": "sine", "start": 0.05, "decay": 0.1, "gain": 0.2, "freq": 2400.0},
+	])
+	_lib["evo_frost"] = _synth(0.8, [
+		{"type": "sine", "decay": 0.3, "gain": 0.35, "freq": 2093.0},
+		{"type": "sine", "start": 0.04, "decay": 0.3, "gain": 0.3, "freq": 2637.0},
+		{"type": "sine", "start": 0.08, "decay": 0.4, "gain": 0.25, "freq": 3136.0},
+		{"type": "noise", "attack": 0.01, "decay": 0.15, "gain": 0.25, "hp": 6000.0},
+	])
 	_load_overrides()
 	call_deferred("_library_ready")
 

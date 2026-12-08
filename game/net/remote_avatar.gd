@@ -5,6 +5,7 @@ extends StaticBody3D
 
 const Soldier := preload("res://game/actors/soldier.gd")
 const EvoFx := preload("res://game/evo/evo_fx.gd")
+const EvoKit := preload("res://game/evo/evo_kit.gd")
 
 var peer_id: int = 0
 var display_name: String = "Player"
@@ -175,7 +176,10 @@ func _evo_level() -> int:
 func _apply_evo() -> void:
 	if soldier == null:
 		return
-	EvoFx.apply_skin(soldier.get("gun_mesh"), gun, _evo_level())
+	var gm: MeshInstance3D = soldier.get("gun_mesh")
+	EvoFx.apply_skin(gm, gun, _evo_level())
+	if gm != null:
+		EvoKit.rebuild(gun, _evo_level(), gm.owner if gm.owner is Node3D else gm.get_parent())
 
 
 func show_fire(from: Vector3, to: Vector3) -> void:
