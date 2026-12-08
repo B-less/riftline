@@ -26,6 +26,9 @@ var _tex_fine: NoiseTexture2D
 var _tex_macro: NoiseTexture2D
 var _tex_normal: NoiseTexture2D
 var _mats: Dictionary = {}
+var mats: Dictionary:
+	get:
+		return _mats
 
 # Small repeated details are batched into MultiMeshes to keep draw calls low.
 var _castings: Array[Transform3D] = []
@@ -107,6 +110,17 @@ func _surface(type: int, params: Dictionary) -> ShaderMaterial:
 	for key: String in params.keys():
 		m.set_shader_parameter(key, params[key])
 	return m
+
+
+## Material for viewmodel parts (object-space detail, no grime).
+func make_weapon_material(type: int, params: Dictionary) -> ShaderMaterial:
+	var p := params.duplicate()
+	p["local_space"] = true
+	if not p.has("edge_width"):
+		p["edge_width"] = 0.0035
+	if not p.has("dirt_amount"):
+		p["dirt_amount"] = 0.0
+	return _surface(type, p)
 
 
 func _container_mat(c: Color) -> ShaderMaterial:
@@ -228,8 +242,20 @@ func _visual_box(pos: Vector3, size: Vector3, mat: Material, rot_deg: Vector3 = 
 	return mi
 
 
+func _surface_tag(mat: Material) -> String:
+	for key: String in _mats.keys():
+		if _mats[key] == mat:
+			if key.begins_with("container") or key.begins_with("steel") or key == "wall_metal" or key == "white_paint":
+				return "metal"
+			if key == "wood":
+				return "wood"
+			return "concrete"
+	return "concrete"
+
+
 func _solid(pos: Vector3, size: Vector3, mat: Material, rot_deg: Vector3 = Vector3.ZERO) -> StaticBody3D:
 	var body := StaticBody3D.new()
+	body.set_meta("surface", _surface_tag(mat))
 	body.position = pos
 	body.rotation_degrees = rot_deg
 	add_child(body)
@@ -257,6 +283,7 @@ func _cylinder(pos: Vector3, radius: float, height: float, mat: Material, collid
 	var root: Node3D
 	if collide:
 		var body := StaticBody3D.new()
+		body.set_meta("surface", _surface_tag(mat))
 		var col := CollisionShape3D.new()
 		var shape := CylinderShape3D.new()
 		shape.radius = radius
@@ -483,10 +510,6 @@ func _build_play_area() -> void:
 	_solid(Vector3(16.0, 0.6, 26.0), Vector3(0.5, 1.2, 24.0), _mats["concrete"])
 	_solid(Vector3(28.0, 0.6, 26.0), Vector3(0.5, 1.2, 24.0), _mats["concrete"])
 	_container(Vector3(22.0, 1.8, 39.0), Vector3(12.5, 3.6, 1.0), 0)
-	for dist in [20.0, 27.0, 34.0]:
-		for tx in [19.5, 24.5]:
-			_solid(Vector3(tx, 0.9, dist), Vector3(0.8, 1.8, 0.2), _mats["white_paint"])
-			_visual_box(Vector3(tx, 1.25, dist - 0.11), Vector3(0.45, 0.45, 0.02), _mats["steel_red"])
 
 	# Gantry over the north side
 	_solid(Vector3(-14.0, 7.0, -44.0), Vector3(1.2, 14.0, 1.2), _mats["steel_red"])

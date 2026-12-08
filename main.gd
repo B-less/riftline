@@ -1,15 +1,53 @@
 extends Node3D
 
 const PortWorldScript := preload("res://game/port_world.gd")
+const SfxScript := preload("res://game/audio/sfx.gd")
+const FxScript := preload("res://game/fx/fx.gd")
+const RangeScript := preload("res://game/range/shooting_range.gd")
+const WeaponSystemScript := preload("res://game/weapons/weapon_system.gd")
 
 var player: PlayerController
 var touch_hud: TouchHUD
 var world: PortWorldScript
+var sfx: SfxScript
+var fx: FxScript
+var shooting_range: RangeScript
+var weapons: WeaponSystemScript
 
 func _ready() -> void:
 	_setup_world()
 	_setup_player()
+	_setup_systems()
 	_setup_hud()
+
+func _setup_systems() -> void:
+	sfx = SfxScript.new()
+	sfx.name = "Sfx"
+	add_child(sfx)
+	sfx.player = player
+	fx = FxScript.new()
+	fx.name = "Fx"
+	fx.sfx = sfx
+	add_child(fx)
+	shooting_range = RangeScript.new()
+	shooting_range.name = "ShootingRange"
+	shooting_range.world = world
+	shooting_range.sfx = sfx
+	add_child(shooting_range)
+	weapons = WeaponSystemScript.new()
+	weapons.name = "Weapons"
+	player.camera.add_child(weapons)
+	weapons.setup(player, player.camera, world, fx, sfx)
+	world.quality_changed.connect(func(q: int) -> void:
+		fx.quality = q
+		weapons.quality = q
+	)
+	fx.quality = world.quality
+	weapons.quality = world.quality
+	player.jumped.connect(func() -> void: sfx.play("jump", -10.0))
+	player.landed.connect(func(i: float) -> void: sfx.play("land", lerpf(-14.0, -2.0, i)))
+	player.slide_started.connect(func() -> void: sfx.play("slide", -6.0))
+	player.mantle_started.connect(func() -> void: sfx.play("cloth", -4.0))
 
 func _setup_world() -> void:
 	world = PortWorldScript.new()
@@ -27,6 +65,8 @@ func _setup_hud() -> void:
 	touch_hud = TouchHUD.new()
 	touch_hud.name = "TouchHUD"
 	touch_hud.world = world
+	touch_hud.weapons = weapons
+	touch_hud.sfx = sfx
 	add_child(touch_hud)
 	touch_hud.setup(player, player.ctrl_config)
 
@@ -290,6 +330,8 @@ class CameraFeel extends Node3D:
 	var camera: Camera3D
 
 	var _bob_phase: float = 0.0
+	## Animation intensity slider (0..1.5)
+	var bob_scale: float = 1.0
 	var _current_fov: float = 78.0
 	var _current_roll_deg: float = 0.0
 	var _current_lean_x: float = 0.0
@@ -382,7 +424,7 @@ class CameraFeel extends Node3D:
 		else:
 			_bob_phase = fmod(_bob_phase, TAU)
 
-		var ads_scale := config.ads_bob_mult if is_ads else 1.0
+		var ads_scale := (config.ads_bob_mult if is_ads else 1.0) * bob_scale
 		var bob_offset_x := cos(_bob_phase * 0.5) * bob_amp_x * speed_factor * ads_scale
 		var bob_offset_y := absf(sin(_bob_phase)) * bob_amp_y * speed_factor * ads_scale - (bob_amp_y * 0.5 * speed_factor * ads_scale)
 
@@ -419,6 +461,13 @@ class CameraFeel extends Node3D:
 
 class PlayerController extends CharacterBody3D:
 	signal movement_state_changed(state_name: String)
+	signal landed(intensity: float)
+	signal jumped
+	signal slide_started
+	signal mantle_started
+
+	## Set by the weapon system while firing (sprint-to-fire).
+	var sprint_blocked: bool = false
 
 	var move_config: MovementConfig = MovementConfig.new()
 	var cam_config: CameraConfig = CameraConfig.new()
@@ -578,6 +627,7 @@ class PlayerController extends CharacterBody3D:
 			if not _was_on_floor and _peak_fall_speed < -2.5:
 				var impact := clampf((-_peak_fall_speed - 2.5) / 13.0, 0.12, 1.0)
 				camera_feel.apply_landing_impact(impact)
+				landed.emit(impact)
 			_peak_fall_speed = 0.0
 		else:
 			_coyote_timer = maxf(0.0, _coyote_timer - delta)
@@ -635,9 +685,9 @@ class PlayerController extends CharacterBody3D:
 			state_machine.set_state(MovementStateMachine.State.CROUCH)
 		elif not has_move:
 			state_machine.set_state(MovementStateMachine.State.IDLE)
-		elif tac_sprint_intent and move_input.y > 0.65 and not is_ads_held:
+		elif tac_sprint_intent and move_input.y > 0.65 and not is_ads_held and not sprint_blocked:
 			state_machine.set_state(MovementStateMachine.State.TAC_SPRINT)
-		elif sprint_intent and move_input.y > 0.65 and not is_ads_held:
+		elif sprint_intent and move_input.y > 0.65 and not is_ads_held and not sprint_blocked:
 			state_machine.set_state(MovementStateMachine.State.SPRINT)
 		else:
 			state_machine.set_state(MovementStateMachine.State.WALK)
@@ -685,6 +735,7 @@ class PlayerController extends CharacterBody3D:
 				velocity.z = horiz.z
 
 	func _start_slide() -> void:
+		slide_started.emit()
 		state_machine.set_state(MovementStateMachine.State.SLIDE)
 		_wants_crouch = true
 		_slide_timer = 0.0
@@ -748,6 +799,7 @@ class PlayerController extends CharacterBody3D:
 				state_machine.set_state(MovementStateMachine.State.CROUCH)
 
 	func _execute_jump() -> void:
+		jumped.emit()
 		_jump_buffer_timer = 0.0
 		_coyote_timer = 0.0
 		_wants_crouch = false
@@ -756,6 +808,7 @@ class PlayerController extends CharacterBody3D:
 		state_machine.set_state(MovementStateMachine.State.AIR)
 
 	func _execute_slide_jump() -> void:
+		jumped.emit()
 		_jump_buffer_timer = 0.0
 		_coyote_timer = 0.0
 		_wants_crouch = false
@@ -838,6 +891,7 @@ class PlayerController extends CharacterBody3D:
 		velocity = Vector3.ZERO
 		state_machine.set_state(MovementStateMachine.State.MANTLE)
 		camera_feel.apply_mantle_impulse()
+		mantle_started.emit()
 		return true
 
 	func _process_mantle(delta: float) -> void:
@@ -1160,6 +1214,16 @@ class TouchHUD extends CanvasLayer:
 	var player: PlayerController
 	var controls_config: ControlsConfig
 	var world: PortWorldScript
+	var weapons: WeaponSystemScript
+	var sfx: SfxScript
+
+	var _ammo_label: Label
+	var _weapon_label: Label
+	var _health_bar: ProgressBar
+	var _view_btn: Button
+	var _hit_t: float = 10.0
+	var _hit_kill: bool = false
+	var _hit_head: bool = false
 
 	var _joystick: VirtualJoystick
 	var _buttons: Dictionary = {}
@@ -1194,6 +1258,7 @@ class TouchHUD extends CanvasLayer:
 		_build_debug_and_top_bar()
 		_build_settings_panel()
 		_build_edit_toolbar()
+		_build_combat_hud()
 
 		get_viewport().size_changed.connect(_on_viewport_resized)
 		_on_viewport_resized()
@@ -1241,6 +1306,14 @@ class TouchHUD extends CanvasLayer:
 		var line_len := 8.0
 		var col := Color(0.96, 0.98, 1.0, 0.88)
 		_crosshair.draw_circle(c, 1.8, col)
+		if _hit_t < 0.28:
+			var a := 1.0 - _hit_t / 0.28
+			var hc := Color(1.0, 0.25, 0.2, a) if _hit_kill else (Color(1.0, 0.85, 0.3, a) if _hit_head else Color(1, 1, 1, a))
+			var r0 := 7.0 + (1.0 - a) * 3.0
+			var r1 := r0 + (10.0 if _hit_kill else 7.0)
+			for d in [Vector2(1, 1), Vector2(-1, 1), Vector2(1, -1), Vector2(-1, -1)]:
+				var dv: Vector2 = d.normalized()
+				_crosshair.draw_line(c + dv * r0, c + dv * r1, hc, 2.5 if _hit_kill else 2.0, true)
 		if not player.is_ads_held:
 			_crosshair.draw_line(c + Vector2(-gap - line_len, 0), c + Vector2(-gap, 0), col, 2.0)
 			_crosshair.draw_line(c + Vector2(gap, 0), c + Vector2(gap + line_len, 0), col, 2.0)
@@ -1266,6 +1339,91 @@ class TouchHUD extends CanvasLayer:
 		_debug_label.add_theme_color_override("font_outline_color", Color.BLACK)
 		_debug_label.add_theme_constant_override("outline_size", 3)
 		top_hbox.add_child(_debug_label)
+
+	func _build_combat_hud() -> void:
+		var panel := VBoxContainer.new()
+		panel.name = "AmmoPanel"
+		panel.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+		panel.offset_left = -260.0
+		panel.offset_right = -20.0
+		panel.offset_top = 14.0
+		panel.alignment = BoxContainer.ALIGNMENT_END
+		panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		add_child(panel)
+		_weapon_label = Label.new()
+		_weapon_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		_weapon_label.add_theme_font_size_override("font_size", 15)
+		_weapon_label.add_theme_color_override("font_color", Color(0.85, 0.88, 0.92, 0.9))
+		_weapon_label.add_theme_constant_override("outline_size", 4)
+		_weapon_label.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.7))
+		panel.add_child(_weapon_label)
+		_ammo_label = Label.new()
+		_ammo_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		_ammo_label.add_theme_font_size_override("font_size", 30)
+		_ammo_label.add_theme_constant_override("outline_size", 6)
+		_ammo_label.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.75))
+		panel.add_child(_ammo_label)
+
+		_health_bar = ProgressBar.new()
+		_health_bar.name = "Health"
+		_health_bar.max_value = 100.0
+		_health_bar.value = 100.0
+		_health_bar.show_percentage = false
+		_health_bar.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+		_health_bar.offset_left = -130.0
+		_health_bar.offset_right = 130.0
+		_health_bar.offset_top = -30.0
+		_health_bar.offset_bottom = -18.0
+		_health_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var fill := StyleBoxFlat.new()
+		fill.bg_color = Color(0.35, 0.9, 0.55, 0.85)
+		fill.set_corner_radius_all(3)
+		var bg := StyleBoxFlat.new()
+		bg.bg_color = Color(0.05, 0.06, 0.08, 0.55)
+		bg.set_corner_radius_all(3)
+		_health_bar.add_theme_stylebox_override("fill", fill)
+		_health_bar.add_theme_stylebox_override("background", bg)
+		add_child(_health_bar)
+
+		_view_btn = Button.new()
+		_view_btn.text = "SHOWCASE VIEW"
+		_view_btn.toggle_mode = true
+		_view_btn.visible = false
+		_view_btn.custom_minimum_size = Vector2(190, 46)
+		_view_btn.set_anchors_preset(Control.PRESET_CENTER_TOP)
+		_view_btn.offset_left = -95.0
+		_view_btn.offset_right = 95.0
+		_view_btn.offset_top = 70.0
+		_view_btn.toggled.connect(func(on: bool) -> void:
+			if weapons != null:
+				weapons.set_showcase(on)
+		)
+		add_child(_view_btn)
+
+		if weapons != null:
+			fire_state_changed.connect(weapons.set_trigger)
+			reload_requested.connect(weapons.request_reload)
+			inspect_tapped.connect(func() -> void: weapons.request_inspect(false))
+			inspect_held.connect(func() -> void: weapons.request_inspect(true))
+			swap_requested.connect(weapons.request_swap)
+			weapons.hit_confirmed.connect(_on_hit_confirmed)
+			weapons.ammo_changed.connect(_refresh_ammo)
+			weapons.weapon_changed.connect(func(_n: String) -> void: _refresh_ammo())
+			_refresh_ammo()
+
+	func _refresh_ammo() -> void:
+		if weapons == null:
+			return
+		_weapon_label.text = weapons.weapon_name()
+		_ammo_label.text = weapons.ammo_text()
+		var w: Dictionary = weapons.current()
+		var low := not weapons.is_melee() and int(w["ammo"]) <= int(int(w["def"]["mag"]) * 0.25)
+		_ammo_label.add_theme_color_override("font_color", Color(1.0, 0.45, 0.35) if low else Color(0.97, 0.98, 1.0))
+
+	func _on_hit_confirmed(killed: bool, headshot: bool) -> void:
+		_hit_t = 0.0
+		_hit_kill = killed
+		_hit_head = headshot
 
 	func _build_settings_panel() -> void:
 		_settings_panel = PanelContainer.new()
@@ -1338,6 +1496,23 @@ class TouchHUD extends CanvasLayer:
 			gyro_label.text = "Gyro Sensitivity: %.2f" % v
 		)
 		vbox.add_child(gyro_slider)
+
+		var anim_label := Label.new()
+		anim_label.text = "Animation Intensity: 100%"
+		vbox.add_child(anim_label)
+		var anim_slider := HSlider.new()
+		anim_slider.min_value = 0.0
+		anim_slider.max_value = 1.5
+		anim_slider.step = 0.05
+		anim_slider.value = 1.0
+		anim_slider.custom_minimum_size = Vector2(0, 36)
+		anim_slider.value_changed.connect(func(v: float) -> void:
+			anim_label.text = "Animation Intensity: %d%%" % int(round(v * 100.0))
+			player.camera_feel.bob_scale = v
+			if weapons != null:
+				weapons.anim_intensity = v
+		)
+		vbox.add_child(anim_slider)
 
 		if world != null:
 			var gfx_row := HBoxContainer.new()
@@ -1602,6 +1777,13 @@ class TouchHUD extends CanvasLayer:
 	func _process(delta: float) -> void:
 		if player == null:
 			return
+		_hit_t += delta
+		if weapons != null:
+			var p := player.global_position
+			var in_booth := p.x > -15.5 and p.x < -8.5 and p.z > 10.5 and p.z < 17.5
+			_view_btn.visible = in_booth
+			if not in_booth and _view_btn.button_pressed:
+				_view_btn.button_pressed = false
 
 		player.set_move_vector(_joystick.output_vector, _joystick.is_sprint, _joystick.is_tac_sprint)
 
@@ -1628,9 +1810,11 @@ class TouchHUD extends CanvasLayer:
 
 		var fps := Engine.get_frames_per_second()
 		var state_str := player.state_machine.get_state_name(cur_state)
-		_debug_label.text = "FPS: %d  |  %.1f m/s  |  %s  |  Floor: %s" % [
+		var wstate: String = weapons.state_text() if weapons != null else ""
+		_debug_label.text = "FPS: %d  |  %.1f m/s  |  %s  |  %s  |  Floor: %s" % [
 			fps,
 			horiz_speed,
 			state_str,
+			wstate,
 			"YES" if player.is_on_floor() else "NO"
 		]

@@ -26,6 +26,7 @@ uniform float bump_strength = 0.6;
 uniform float dirt_amount : hint_range(0.0, 1.0) = 0.35;
 uniform float rust_amount : hint_range(0.0, 1.0) = 0.0;
 uniform float edge_wear : hint_range(0.0, 1.0) = 0.0;
+uniform float edge_width = 0.08;
 uniform float puddle_amount : hint_range(0.0, 1.0) = 0.0;
 uniform float paint_lines : hint_range(0.0, 1.0) = 0.0;
 uniform float slab_size = 0.0;
@@ -33,6 +34,9 @@ uniform float corrugation_freq = 3.2;
 uniform float corrugation_depth = 0.55;
 uniform float ground_level = 0.0;
 uniform vec3 fallback_box_size = vec3(0.0);
+// Viewmodel parts sample noise in object space so details stay glued to the gun.
+uniform bool local_space = false;
+uniform float local_scale = 6.0;
 
 // Per-object box size so edges can be worn (set from GDScript).
 instance uniform vec3 box_size = vec3(0.0);
@@ -76,8 +80,8 @@ vec3 tri_normal(vec3 p, vec3 n, vec3 w, float s, float strength) {
 
 void fragment() {
 	vec3 n = normalize(w_nrm);
-	vec3 tw = tri_weights(n);
-	vec3 p = w_pos;
+	vec3 tw = local_space ? tri_weights(normalize(l_nrm)) : tri_weights(n);
+	vec3 p = local_space ? l_pos * local_scale : w_pos;
 	float s = tex_scale;
 
 	float fine = tri_tex(noise_fine, p, tw, s * 3.0);
@@ -104,7 +108,7 @@ void fragment() {
 		if (aln.x < 0.5) { e = min(e, d.x); }
 		if (aln.y < 0.5) { e = min(e, d.y); }
 		if (aln.z < 0.5) { e = min(e, d.z); }
-		edge = 1.0 - smoothstep(0.0, 0.08, e);
+		edge = 1.0 - smoothstep(0.0, edge_width, e);
 	}
 
 	if (surface_type == 0) {
@@ -179,7 +183,7 @@ void fragment() {
 	}
 
 	// Grime and contact darkening near the ground, dust on top faces.
-	if (vertical) {
+	if (vertical && dirt_amount > 0.0) {
 		float h = p.y - ground_level;
 		float g = 1.0 - smoothstep(0.0, 0.9 + mid * 0.7, h);
 		col = mix(col, dirt_color, g * dirt_amount);
@@ -204,7 +208,7 @@ void fragment() {
 		bump *= 1.0 - puddle;
 	}
 
-	if (rl_detail > 0.5 && bump > 0.0) {
+	if (rl_detail > 0.5 && bump > 0.0 && !local_space) {
 		float nscale = rl_detail > 1.5 ? 1.0 : 0.8;
 		nb = tri_normal(p, nb, tw, s * 1.5, bump * nscale);
 	}
