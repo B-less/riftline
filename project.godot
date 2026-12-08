@@ -3,8 +3,14 @@ config_version=5
 
 [application]
 config/name="RIFTLINE"
+config/version="0.4"
+config/icon="res://icon.svg"
 run/main_scene="res://main.tscn"
 config/features=PackedStringArray("4.5", "Mobile")
+
+[autoload]
+
+ErrorLog="*res://game/ui/error_log.gd"
 
 [display]
 window/handheld/orientation=4
@@ -14,6 +20,8 @@ window/stretch/mode="canvas_items"
 pointing/emulate_mouse_from_touch=true
 
 [rendering]
+
+rendering_device/fallback_to_opengl3=true
 renderer/rendering_method="mobile"
 textures/vram_compression/import_etc2_astc=true
 

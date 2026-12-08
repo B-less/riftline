@@ -20,12 +20,85 @@ var grenades: GrenadesScript
 var game: MatchScript
 var menu: MenuScript
 
+var _loading: CanvasLayer
+var _loading_bar: ProgressBar
+var _loading_label: Label
+
 func _ready() -> void:
-	_setup_world()
-	_setup_player()
-	_setup_systems()
-	_setup_hud()
-	_setup_menu()
+	# Show a loading screen immediately, then build the game over several frames
+	# so the phone never sits on a black screen.
+	_build_loading_screen()
+	var steps: Array = [
+		["Building the port...", _setup_world],
+		["Spawning player...", _setup_player],
+		["Loading weapons and effects...", _setup_systems],
+		["Preparing HUD...", _setup_hud],
+		["Starting...", _setup_menu],
+	]
+	for i in steps.size():
+		var step: Array = steps[i]
+		_loading_label.text = String(step[0])
+		_loading_bar.value = float(i) / steps.size() * 100.0
+		await get_tree().process_frame
+		await get_tree().process_frame
+		(step[1] as Callable).call()
+	_loading_bar.value = 100.0
+	await get_tree().process_frame
+	var tw := create_tween()
+	tw.tween_property(_loading.get_node("Root"), "modulate:a", 0.0, 0.4)
+	tw.tween_callback(_loading.queue_free)
+
+func _build_loading_screen() -> void:
+	_loading = CanvasLayer.new()
+	_loading.layer = 100
+	add_child(_loading)
+	var root := Control.new()
+	root.name = "Root"
+	root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_loading.add_child(root)
+	var bg := ColorRect.new()
+	bg.color = Color(0.04, 0.045, 0.06)
+	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+	root.add_child(bg)
+	var box := VBoxContainer.new()
+	box.set_anchors_preset(Control.PRESET_CENTER)
+	box.offset_left = -220.0
+	box.offset_right = 220.0
+	box.offset_top = -70.0
+	box.offset_bottom = 70.0
+	box.add_theme_constant_override("separation", 14)
+	root.add_child(box)
+	var title := Label.new()
+	title.text = "RIFTLINE"
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title.add_theme_font_size_override("font_size", 48)
+	title.add_theme_color_override("font_color", Color(1.0, 0.78, 0.35))
+	box.add_child(title)
+	_loading_bar = ProgressBar.new()
+	_loading_bar.custom_minimum_size = Vector2(0, 10)
+	_loading_bar.show_percentage = false
+	var fill := StyleBoxFlat.new()
+	fill.bg_color = Color(1.0, 0.65, 0.25)
+	fill.set_corner_radius_all(4)
+	var bgs := StyleBoxFlat.new()
+	bgs.bg_color = Color(0.15, 0.16, 0.2)
+	bgs.set_corner_radius_all(4)
+	_loading_bar.add_theme_stylebox_override("fill", fill)
+	_loading_bar.add_theme_stylebox_override("background", bgs)
+	box.add_child(_loading_bar)
+	_loading_label = Label.new()
+	_loading_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_loading_label.add_theme_color_override("font_color", Color(0.7, 0.73, 0.78))
+	box.add_child(_loading_label)
+	var ver := Label.new()
+	ver.text = "v%s  •  %s" % [ProjectSettings.get_setting("application/config/version", "?"), RenderingServer.get_video_adapter_name()]
+	ver.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+	ver.offset_left = -400.0
+	ver.offset_top = -34.0
+	ver.offset_right = -14.0
+	ver.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	ver.add_theme_color_override("font_color", Color(0.45, 0.47, 0.52))
+	root.add_child(ver)
 
 func _setup_menu() -> void:
 	menu = MenuScript.new()

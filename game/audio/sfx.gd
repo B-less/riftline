@@ -11,6 +11,9 @@ var _players_3d: Array[AudioStreamPlayer3D] = []
 var _next_2d: int = 0
 var _next_3d: int = 0
 var _rng := RandomNumberGenerator.new()
+var _srng := RandomNumberGenerator.new()  # synthesis thread only
+var _lib: Dictionary = {}
+var _task_id: int = -1
 
 # Footsteps
 var player  # PlayerController
@@ -31,7 +34,9 @@ func _ready() -> void:
 		p3.attenuation_model = AudioStreamPlayer3D.ATTENUATION_INVERSE_DISTANCE
 		add_child(p3)
 		_players_3d.append(p3)
-	_build_library()
+	_srng.seed = 7
+	# Generating every sound takes a while on phones: do it off the main thread.
+	_task_id = WorkerThreadPool.add_task(_build_library, false, "Synthesise sounds")
 
 
 # ------------------------------------------------------------------------------
@@ -183,13 +188,13 @@ func _render_layer(buf: PackedFloat32Array, l: Dictionary) -> void:
 		var x := 0.0
 		match type:
 			"noise":
-				x = _rng.randf_range(-1.0, 1.0)
+				x = _srng.randf_range(-1.0, 1.0)
 			"sine":
 				var f := lerpf(freq, freq_end, u)
 				phase += TAU * f / RATE
 				x = sin(phase)
 			"click":
-				x = 1.0 if i < 3 else (_rng.randf_range(-1.0, 1.0) * exp(-float(i) / 30.0))
+				x = 1.0 if i < 3 else (_srng.randf_range(-1.0, 1.0) * exp(-float(i) / 30.0))
 		if lp > 0.0:
 			var cut := lerpf(lp, lp_end, u)
 			var a := 1.0 - exp(-TAU * cut / RATE)
@@ -210,181 +215,189 @@ func _variants(count: int, duration: float, layers_fn: Callable) -> Array:
 
 func _build_library() -> void:
 	# Gunshots
-	_sounds["shot_rifle"] = _synth(0.7, [
+	_lib["shot_rifle"] = _synth(0.7, [
 		{"type": "click", "gain": 0.6},
 		{"type": "noise", "decay": 0.05, "gain": 1.0, "lp": 7000.0, "lp_end": 2500.0},
 		{"type": "noise", "attack": 0.004, "decay": 0.16, "gain": 0.45, "lp": 1400.0, "lp_end": 400.0},
 		{"type": "sine", "decay": 0.09, "gain": 0.9, "freq": 130.0, "freq_end": 42.0},
 	])
-	_sounds["shot_smg"] = _synth(0.5, [
+	_lib["shot_smg"] = _synth(0.5, [
 		{"type": "click", "gain": 0.5},
 		{"type": "noise", "decay": 0.035, "gain": 1.0, "lp": 8000.0, "lp_end": 3000.0},
 		{"type": "noise", "attack": 0.003, "decay": 0.1, "gain": 0.35, "lp": 1700.0, "lp_end": 500.0},
 		{"type": "sine", "decay": 0.06, "gain": 0.7, "freq": 160.0, "freq_end": 60.0},
 	])
-	_sounds["shot_pistol"] = _synth(0.6, [
+	_lib["shot_pistol"] = _synth(0.6, [
 		{"type": "click", "gain": 0.6},
 		{"type": "noise", "decay": 0.045, "gain": 1.0, "lp": 6000.0, "lp_end": 2200.0},
 		{"type": "noise", "attack": 0.003, "decay": 0.13, "gain": 0.4, "lp": 1300.0, "lp_end": 380.0},
 		{"type": "sine", "decay": 0.08, "gain": 0.85, "freq": 150.0, "freq_end": 48.0},
 	])
-	_sounds["dry_fire"] = _synth(0.12, [
+	_lib["dry_fire"] = _synth(0.12, [
 		{"type": "click", "gain": 0.6, "hp": 1500.0},
 		{"type": "noise", "decay": 0.006, "gain": 0.4, "hp": 2500.0},
 	])
 	# Weapon handling
-	_sounds["mag_out"] = _synth(0.35, [
+	_lib["mag_out"] = _synth(0.35, [
 		{"type": "click", "gain": 0.5, "hp": 1200.0},
 		{"type": "noise", "attack": 0.01, "decay": 0.05, "gain": 0.35, "lp": 2600.0, "hp": 300.0},
 		{"type": "sine", "decay": 0.03, "gain": 0.12, "freq": 1900.0},
 	])
-	_sounds["mag_in"] = _synth(0.35, [
+	_lib["mag_in"] = _synth(0.35, [
 		{"type": "noise", "decay": 0.02, "gain": 0.3, "lp": 3000.0, "hp": 400.0},
 		{"type": "click", "start": 0.05, "gain": 0.8, "hp": 900.0},
 		{"type": "sine", "start": 0.05, "decay": 0.04, "gain": 0.18, "freq": 1450.0},
 		{"type": "click", "start": 0.075, "gain": 0.4, "hp": 1500.0},
 	])
-	_sounds["bolt_back"] = _synth(0.3, [
+	_lib["bolt_back"] = _synth(0.3, [
 		{"type": "noise", "attack": 0.01, "decay": 0.04, "gain": 0.4, "lp": 3500.0, "hp": 500.0},
 		{"type": "click", "start": 0.055, "gain": 0.7, "hp": 1000.0},
 		{"type": "sine", "start": 0.055, "decay": 0.04, "gain": 0.15, "freq": 2100.0},
 	])
-	_sounds["bolt_fwd"] = _synth(0.35, [
+	_lib["bolt_fwd"] = _synth(0.35, [
 		{"type": "click", "gain": 1.0, "hp": 700.0},
 		{"type": "noise", "decay": 0.03, "gain": 0.4, "lp": 4500.0, "hp": 600.0},
 		{"type": "sine", "decay": 0.06, "gain": 0.2, "freq": 2500.0},
 		{"type": "sine", "decay": 0.05, "gain": 0.12, "freq": 3700.0},
 	])
-	_sounds["rattle"] = _synth(0.4, [
+	_lib["rattle"] = _synth(0.4, [
 		{"type": "click", "gain": 0.4, "hp": 1800.0},
 		{"type": "click", "start": 0.04, "gain": 0.3, "hp": 2200.0},
 		{"type": "click", "start": 0.09, "gain": 0.25, "hp": 2000.0},
 		{"type": "noise", "attack": 0.01, "decay": 0.06, "gain": 0.15, "lp": 4000.0, "hp": 1200.0},
 		{"type": "sine", "start": 0.04, "decay": 0.05, "gain": 0.08, "freq": 2900.0},
 	])
-	_sounds["cloth"] = _variants(3, 0.5, func(v: int) -> Array:
+	_lib["cloth"] = _variants(3, 0.5, func(v: int) -> Array:
 		return [{"type": "noise", "attack": 0.05 + v * 0.02, "decay": 0.09, "gain": 0.3, "lp": 900.0 + v * 200.0, "hp": 150.0}])
-	_sounds["swish"] = _variants(2, 0.4, func(v: int) -> Array:
+	_lib["swish"] = _variants(2, 0.4, func(v: int) -> Array:
 		return [{"type": "noise", "attack": 0.06, "decay": 0.06, "gain": 0.6, "lp": 500.0 + v * 300.0, "lp_end": 4500.0, "hp": 300.0}])
-	_sounds["spin"] = _synth(0.45, [
+	_lib["spin"] = _synth(0.45, [
 		{"type": "noise", "attack": 0.12, "decay": 0.07, "gain": 0.25, "lp": 1800.0, "lp_end": 3500.0, "hp": 500.0},
 		{"type": "click", "start": 0.3, "gain": 0.35, "hp": 1500.0},
 	])
 	# Movement
-	_sounds["step_concrete"] = _variants(4, 0.25, func(v: int) -> Array:
+	_lib["step_concrete"] = _variants(4, 0.25, func(v: int) -> Array:
 		return [
 			{"type": "noise", "attack": 0.003, "decay": 0.03, "gain": 0.6, "lp": 800.0 + v * 150.0},
 			{"type": "noise", "start": 0.012, "decay": 0.02, "gain": 0.2, "hp": 2500.0},
 			{"type": "sine", "decay": 0.03, "gain": 0.25, "freq": 90.0 + v * 8.0, "freq_end": 60.0},
 		])
-	_sounds["step_metal"] = _variants(4, 0.35, func(v: int) -> Array:
+	_lib["step_metal"] = _variants(4, 0.35, func(v: int) -> Array:
 		return [
 			{"type": "noise", "attack": 0.002, "decay": 0.025, "gain": 0.5, "lp": 2800.0},
 			{"type": "sine", "decay": 0.09, "gain": 0.12, "freq": 480.0 + v * 45.0},
 			{"type": "sine", "decay": 0.06, "gain": 0.08, "freq": 1130.0 + v * 70.0},
 			{"type": "sine", "decay": 0.04, "gain": 0.2, "freq": 110.0, "freq_end": 70.0},
 		])
-	_sounds["step_wood"] = _variants(3, 0.25, func(v: int) -> Array:
+	_lib["step_wood"] = _variants(3, 0.25, func(v: int) -> Array:
 		return [
 			{"type": "noise", "attack": 0.002, "decay": 0.03, "gain": 0.5, "lp": 1200.0 + v * 100.0},
 			{"type": "sine", "decay": 0.05, "gain": 0.3, "freq": 170.0 + v * 15.0, "freq_end": 120.0},
 		])
-	_sounds["land"] = _synth(0.4, [
+	_lib["land"] = _synth(0.4, [
 		{"type": "noise", "attack": 0.003, "decay": 0.07, "gain": 0.8, "lp": 650.0},
 		{"type": "sine", "decay": 0.07, "gain": 0.6, "freq": 75.0, "freq_end": 45.0},
 		{"type": "noise", "start": 0.03, "attack": 0.02, "decay": 0.08, "gain": 0.2, "lp": 1000.0},
 	])
-	_sounds["jump"] = _synth(0.3, [
+	_lib["jump"] = _synth(0.3, [
 		{"type": "noise", "attack": 0.02, "decay": 0.06, "gain": 0.3, "lp": 1100.0, "hp": 200.0},
 	])
-	_sounds["slide"] = _synth(1.0, [
+	_lib["slide"] = _synth(1.0, [
 		{"type": "noise", "attack": 0.03, "hold": 0.45, "decay": 0.12, "gain": 0.45, "lp": 1900.0, "lp_end": 900.0, "hp": 120.0},
 		{"type": "noise", "attack": 0.02, "hold": 0.4, "decay": 0.1, "gain": 0.12, "hp": 3500.0},
 	])
 	# Impacts
-	_sounds["impact_concrete"] = _variants(3, 0.3, func(v: int) -> Array:
+	_lib["impact_concrete"] = _variants(3, 0.3, func(v: int) -> Array:
 		return [
 			{"type": "click", "gain": 0.5, "hp": 800.0},
 			{"type": "noise", "decay": 0.03, "gain": 0.6, "lp": 3200.0 + v * 400.0},
 			{"type": "noise", "start": 0.02, "decay": 0.06, "gain": 0.12, "hp": 3000.0},
 		])
-	_sounds["impact_metal"] = _variants(3, 0.5, func(v: int) -> Array:
+	_lib["impact_metal"] = _variants(3, 0.5, func(v: int) -> Array:
 		return [
 			{"type": "click", "gain": 0.7, "hp": 1000.0},
 			{"type": "sine", "decay": 0.12, "gain": 0.35, "freq": 2600.0 + v * 300.0, "freq_end": 2500.0 + v * 300.0},
 			{"type": "sine", "decay": 0.08, "gain": 0.2, "freq": 4100.0 + v * 250.0},
 			{"type": "noise", "decay": 0.02, "gain": 0.3, "hp": 2000.0},
 		])
-	_sounds["impact_wood"] = _variants(2, 0.3, func(v: int) -> Array:
+	_lib["impact_wood"] = _variants(2, 0.3, func(v: int) -> Array:
 		return [
 			{"type": "sine", "decay": 0.04, "gain": 0.5, "freq": 320.0 + v * 40.0, "freq_end": 220.0},
 			{"type": "noise", "decay": 0.035, "gain": 0.5, "lp": 1600.0},
 		])
-	_sounds["impact_flesh"] = _synth(0.25, [
+	_lib["impact_flesh"] = _synth(0.25, [
 		{"type": "noise", "decay": 0.03, "gain": 0.6, "lp": 1200.0},
 		{"type": "sine", "decay": 0.04, "gain": 0.4, "freq": 140.0, "freq_end": 80.0},
 	])
-	_sounds["shell"] = _variants(4, 0.35, func(v: int) -> Array:
+	_lib["shell"] = _variants(4, 0.35, func(v: int) -> Array:
 		return [
 			{"type": "sine", "decay": 0.05, "gain": 0.3, "freq": 3000.0 + v * 350.0},
 			{"type": "sine", "decay": 0.035, "gain": 0.18, "freq": 5200.0 + v * 260.0},
 			{"type": "sine", "start": 0.06 + v * 0.01, "decay": 0.03, "gain": 0.15, "freq": 3300.0 + v * 300.0},
 		])
-	_sounds["knife_hit"] = _synth(0.3, [
+	_lib["knife_hit"] = _synth(0.3, [
 		{"type": "noise", "decay": 0.03, "gain": 0.6, "lp": 2000.0},
 		{"type": "sine", "decay": 0.05, "gain": 0.4, "freq": 220.0, "freq_end": 120.0},
 	])
-	_sounds["target_down"] = _synth(0.6, [
+	_lib["target_down"] = _synth(0.6, [
 		{"type": "click", "gain": 0.6},
 		{"type": "sine", "decay": 0.15, "gain": 0.35, "freq": 420.0, "freq_end": 380.0},
 		{"type": "sine", "decay": 0.1, "gain": 0.2, "freq": 1150.0},
 		{"type": "noise", "start": 0.12, "decay": 0.05, "gain": 0.3, "lp": 900.0},
 	])
-	_sounds["explosion"] = _synth(2.2, [
+	_lib["explosion"] = _synth(2.2, [
 		{"type": "click", "gain": 1.0},
 		{"type": "noise", "attack": 0.003, "decay": 0.25, "gain": 1.0, "lp": 2200.0, "lp_end": 300.0},
 		{"type": "noise", "attack": 0.01, "decay": 0.6, "gain": 0.6, "lp": 500.0, "lp_end": 120.0},
 		{"type": "sine", "decay": 0.35, "gain": 1.0, "freq": 70.0, "freq_end": 28.0},
 		{"type": "noise", "start": 0.05, "decay": 0.25, "gain": 0.15, "hp": 3000.0},
 	])
-	_sounds["grenade_bounce"] = _variants(2, 0.25, func(v: int) -> Array:
+	_lib["grenade_bounce"] = _variants(2, 0.25, func(v: int) -> Array:
 		return [
 			{"type": "click", "gain": 0.5, "hp": 600.0},
 			{"type": "sine", "decay": 0.04, "gain": 0.3, "freq": 900.0 + v * 140.0},
 			{"type": "noise", "decay": 0.02, "gain": 0.3, "lp": 2500.0},
 		])
-	_sounds["pin"] = _synth(0.3, [
+	_lib["pin"] = _synth(0.3, [
 		{"type": "click", "gain": 0.5, "hp": 2000.0},
 		{"type": "sine", "decay": 0.05, "gain": 0.25, "freq": 3200.0},
 		{"type": "click", "start": 0.12, "gain": 0.4, "hp": 1500.0},
 		{"type": "sine", "start": 0.12, "decay": 0.04, "gain": 0.2, "freq": 2400.0},
 	])
-	_sounds["whiz"] = _synth(0.25, [
+	_lib["whiz"] = _synth(0.25, [
 		{"type": "noise", "attack": 0.03, "decay": 0.04, "gain": 0.5, "lp": 3000.0, "lp_end": 900.0, "hp": 700.0},
 	])
-	_sounds["hurt"] = _variants(2, 0.3, func(v: int) -> Array:
+	_lib["hurt"] = _variants(2, 0.3, func(v: int) -> Array:
 		return [
 			{"type": "sine", "decay": 0.06, "gain": 0.6, "freq": 110.0 + v * 15.0, "freq_end": 60.0},
 			{"type": "noise", "decay": 0.04, "gain": 0.5, "lp": 900.0},
 		])
-	_sounds["death"] = _synth(0.9, [
+	_lib["death"] = _synth(0.9, [
 		{"type": "sine", "decay": 0.25, "gain": 0.6, "freq": 220.0, "freq_end": 70.0},
 		{"type": "noise", "attack": 0.02, "decay": 0.2, "gain": 0.3, "lp": 600.0},
 	])
 	# UI
-	_sounds["hitmarker"] = _synth(0.12, [
+	_lib["hitmarker"] = _synth(0.12, [
 		{"type": "click", "gain": 0.4, "hp": 2000.0},
 		{"type": "sine", "decay": 0.025, "gain": 0.4, "freq": 1900.0},
 	])
-	_sounds["headshot"] = _synth(0.2, [
+	_lib["headshot"] = _synth(0.2, [
 		{"type": "sine", "decay": 0.04, "gain": 0.45, "freq": 2600.0},
 		{"type": "sine", "start": 0.03, "decay": 0.05, "gain": 0.3, "freq": 3400.0},
 	])
-	_sounds["kill"] = _synth(0.35, [
+	_lib["kill"] = _synth(0.35, [
 		{"type": "sine", "decay": 0.08, "gain": 0.5, "freq": 1100.0, "freq_end": 1700.0},
 		{"type": "sine", "start": 0.06, "decay": 0.08, "gain": 0.35, "freq": 1700.0},
 	])
 	_load_overrides()
+	call_deferred("_library_ready")
+
+
+func _library_ready() -> void:
+	_sounds = _lib
+	if _task_id >= 0:
+		WorkerThreadPool.wait_for_task_completion(_task_id)
+		_task_id = -1
 
 
 func _load_overrides() -> void:
@@ -395,4 +408,4 @@ func _load_overrides() -> void:
 		if f.ends_with(".ogg"):
 			var stream := load("res://assets/audio/" + f) as AudioStream
 			if stream != null:
-				_sounds[f.get_basename()] = stream
+				_lib[f.get_basename()] = stream
