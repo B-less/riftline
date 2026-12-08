@@ -40,6 +40,7 @@ var anim: AnimationPlayer
 var tree: AnimationTree
 var muzzle: Marker3D
 var gun_root: Node3D
+var gun_mesh: MeshInstance3D   # the gun's mesh (Evo skins go on top of it)
 var outfit: String = "Woodland"
 var ragdolled: bool = false
 
@@ -267,6 +268,7 @@ func _build_gun() -> void:
 		mt = (n as Node3D).transform * mt
 		n = n.get_parent()
 	var aabb := mt * gmi.get_aabb()
+	gun_mesh = gmi
 	gmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	var trig := _gun_bone(gsk, to_root, "Trigger", Vector3(0, -0.02, 0.06))
 	var muzzle_p := _gun_bone(gsk, to_root, "Attach_Muzzle", Vector3(0, trig.y + 0.04, aabb.position.z))

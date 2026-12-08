@@ -26,6 +26,7 @@ Godot **4.5 or newer** (uses the AgX tonemapper). Mobile renderer.
 - `game/net/match.gd` – practice/host/client sessions, health, deaths, respawns, scores, all LAN RPCs
 - `game/net/remote_avatar.gd`, `game/net/lan_discovery.gd` – other players, room discovery
 - `game/ui/main_menu.gd` – title / lobby screen
+- `game/evo/` – Evo guns: progression (`evo.gd`), effects and spirit animals (`evo_fx.gd`, `evo_shapes.gd`), glowing skin (`evo_skin.gdshader`)
 
 ## Game modes
 - **Practice**: you vs hostile bots (Easy / Normal / Hard, 2–8 bots). Bots patrol the port on a navmesh, hunt you, react after a short delay, strafe and fire in bursts, and ragdoll when killed. Health regenerates after 5 s out of combat.
@@ -44,6 +45,19 @@ Godot **4.5 or newer** (uses the AgX tonemapper). Mobile renderer.
 | MX-9 Wasp | SMG | 35 | Fast fire, vertical foregrip |
 | P-45 Warden | Pistol | 12 | Slide locks back on empty, spin inspect |
 | Ridgeback | Knife | – | FIRE = alternating slashes, ADS = heavy stab |
+
+## Evo guns
+Four guns can evolve (looks only, stats never change):
+
+| Gun | Evo | Spirit |
+|---|---|---|
+| AR-4 Ranger | Thunder Wolf (lightning blue) | Wolf |
+| KV-47 | Blaze Dragon (fire) | Dragon |
+| MX-9 Wasp | Venom Viper (toxic green) | Cobra |
+| Longbow .338 | Frost Phoenix (ice) | Phoenix |
+
+Levels 1–7: glowing animated skin → Evo tracers and muzzle flash → Evo impacts → particles drifting off the gun → kill effects and banner → spirit animal on kills and inspects → max-level glow and a special Evo inspect (hold INSP).
+Kills with the gun earn XP (100, +50 headshot); matches earn Evo tokens to buy the next level. The EVO GUNS tab has upgrades, an on/off switch per gun and "Unlock all levels" for testing. Other LAN players see your Evo skin, tracers and impacts.
 
 ## Controls
 FIRE, ADS, RELOAD, SWAP, JUMP, SLIDE (crouch), lean Q/E, **INSP** tap = random inspect, **hold** = extended inspect.

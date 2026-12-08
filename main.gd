@@ -8,12 +8,15 @@ const WeaponSystemScript := preload("res://game/weapons/weapon_system.gd")
 const GrenadesScript := preload("res://game/combat/grenades.gd")
 const MatchScript := preload("res://game/net/match.gd")
 const MenuScript := preload("res://game/ui/main_menu.gd")
+const EvoFxScript := preload("res://game/evo/evo_fx.gd")
+const Evo := preload("res://game/evo/evo.gd")
 
 var player: PlayerController
 var touch_hud: TouchHUD
 var world: PortWorldScript
 var sfx: SfxScript
 var fx: FxScript
+var evo_fx: EvoFxScript
 var shooting_range: RangeScript
 var weapons: WeaponSystemScript
 var grenades: GrenadesScript
@@ -165,6 +168,10 @@ func _setup_menu() -> void:
 		weapons.set_primary(g)
 		game.local_gun = g
 	)
+	menu.evo_changed.connect(func() -> void:
+		weapons.refresh_evo()
+		game.local_evo_changed()
+	)
 	menu.loadout_changed.connect(func(o: String, c: String) -> void:
 		game.set_outfit(o)
 		weapons.set_camo(c)
@@ -220,16 +227,34 @@ func _setup_menu() -> void:
 			var e: Dictionary = game.kill_feed.back()
 			if String(e["killer"]) == "YOU" and float(e["t"]) < 0.05:
 				menu.add_xp(150 if bool(e["head"]) else 100)
-		elif kind == "match_over" and String(data.get("winner", "")) == "YOU":
-			menu.add_xp(500)
+				_evo_kill_xp(bool(e["head"]))
+		elif kind == "match_over":
+			var won := String(data.get("winner", "")) == "YOU"
+			if won:
+				menu.add_xp(500)
+			Evo.add_tokens(15 if won else 5)
 		elif kind == "br_result":
 			menu.add_xp(1000 if bool(data.get("win", false)) else maxi(0, 400 - int(data.get("place", 12)) * 40))
+			Evo.add_tokens(20 if bool(data.get("win", false)) else maxi(3, 12 - int(data.get("place", 12))))
 	)
 	player.frozen = true
 	weapons.set_alive(false)
 	touch_hud.visible = false
 	menu.open(self)
 	call_deferred("_autostart")
+
+## A kill with an Evo gun earns that gun XP (and a token); celebrate level-ups.
+func _evo_kill_xp(head: bool) -> void:
+	if weapons.weapons.is_empty() or weapons.is_melee():
+		return
+	var gun := String(weapons.current()["def"]["id"])
+	var up := Evo.add_kill(gun, head)
+	if up > 0 and not Evo.unlock_all() and Evo.enabled(gun):
+		var th := Evo.theme(gun)
+		evo_fx.banner("%s  LV %d" % [th["name"], up], String(Evo.PERKS[up]).to_upper(), th["a"])
+		sfx.play("evo_level", -2.0, 0.0)
+		weapons.refresh_evo()
+		game.local_evo_changed()
 
 func _enter_game() -> void:
 	menu.close()
@@ -280,8 +305,13 @@ func _setup_systems() -> void:
 	shooting_range.world = world
 	shooting_range.sfx = sfx
 	add_child(shooting_range)
+	evo_fx = EvoFxScript.new()
+	evo_fx.name = "EvoFx"
+	evo_fx.sfx = sfx
+	add_child(evo_fx)
 	weapons = WeaponSystemScript.new()
 	weapons.name = "Weapons"
+	weapons.evo_fx = evo_fx
 	player.camera.add_child(weapons)
 	weapons.setup(player, player.camera, world, fx, sfx)
 	grenades = GrenadesScript.new()
@@ -297,13 +327,16 @@ func _setup_systems() -> void:
 	game.weapons = weapons
 	game.fx = fx
 	game.sfx = sfx
+	game.evo_fx = evo_fx
 	game.grenades = grenades
 	add_child(game)
 	game.setup()
 	world.quality_changed.connect(func(q: int) -> void:
 		fx.quality = q
 		weapons.quality = q
+		evo_fx.quality = q
 	)
+	evo_fx.quality = world.quality
 	fx.quality = world.quality
 	weapons.quality = world.quality
 	player.jumped.connect(func() -> void: sfx.play("jump", -10.0))

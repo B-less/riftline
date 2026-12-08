@@ -10,11 +10,14 @@ signal host_br_requested(team_size: int)
 signal join_requested(ip: String)
 signal loadout_changed(outfit: String, camo: String)
 signal primary_changed(gun: String)
+signal evo_changed
 
 const Soldier := preload("res://game/actors/soldier.gd")
 const Models := preload("res://game/weapons/weapon_models.gd")
 const Catalog := preload("res://game/weapons/gun_catalog.gd")
 const UI := preload("res://game/ui/ui_theme.gd")
+const Evo := preload("res://game/evo/evo.gd")
+const EvoFx := preload("res://game/evo/evo_fx.gd")
 
 const PROFILE := "user://profile.cfg"
 const MODES := {
@@ -59,6 +62,10 @@ var _rooms_label: Label
 var _preview_root: Node3D
 var _preview_soldier: Node3D
 var _preview_cam: Camera3D
+var _preview_spirit: Node3D
+var _primary_btns: Dictionary = {}
+var _evo_list: VBoxContainer
+var _evo_tokens: Label
 
 
 func _ready() -> void:
@@ -75,6 +82,7 @@ func _ready() -> void:
 	_build_nav(root)
 	_build_play_page(root)
 	_build_loadout_page(root)
+	_build_evo_page(root)
 	_build_lan_page(root)
 	_status = Label.new()
 	_status.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
@@ -185,7 +193,7 @@ func _build_nav(root: Control) -> void:
 	nav.position = Vector2(22, 118)
 	nav.add_theme_constant_override("separation", 10)
 	root.add_child(nav)
-	for tab in [["play", "PLAY"], ["loadout", "LOADOUT"], ["lan", "MULTIPLAYER"]]:
+	for tab in [["play", "PLAY"], ["loadout", "LOADOUT"], ["evo", "EVO GUNS"], ["lan", "MULTIPLAYER"]]:
 		var b := Button.new()
 		b.text = "  " + String(tab[1])
 		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
@@ -212,6 +220,8 @@ func _select_tab(id: String) -> void:
 			b.remove_theme_color_override("font_color")
 	if id == "lan" and discovery != null:
 		_refresh_rooms()
+	if id == "evo":
+		_refresh_evo_page()
 
 
 func _page(root: Control, id: String) -> VBoxContainer:
@@ -355,13 +365,9 @@ func _build_loadout_page(root: Control) -> void:
 		b.custom_minimum_size = Vector2(0, 62)
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		b.add_theme_font_size_override("font_size", 17)
-		b.pressed.connect(func() -> void:
-			primary = gid
-			_save_profile()
-			_rebuild_preview()
-			primary_changed.emit(primary)
-		)
+		b.pressed.connect(func() -> void: _set_primary(gid))
 		pg.add_child(b)
+		_primary_btns[gid] = b
 	v.add_child(UI.title("OUTFIT", 16))
 	var og := GridContainer.new()
 	og.columns = 4
@@ -390,6 +396,164 @@ func _build_loadout_page(root: Control) -> void:
 			_save_profile()
 			loadout_changed.emit(outfit, camo)
 		))
+
+
+func _set_primary(gid: String) -> void:
+	primary = gid
+	if _primary_btns.has(gid):
+		(_primary_btns[gid] as Button).button_pressed = true
+	_save_profile()
+	_rebuild_preview()
+	primary_changed.emit(primary)
+
+
+# ------------------------------------------------------------------------------
+# Evo guns page
+# ------------------------------------------------------------------------------
+
+func _build_evo_page(root: Control) -> void:
+	var v := _page(root, "evo")
+	v.add_child(UI.title("EVO GUNS", 16))
+	var info := Label.new()
+	info.text = "Evo guns evolve as you use them. Kills earn XP for that gun, matches earn Evo tokens to buy the next level. Looks only: stats never change."
+	info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	info.add_theme_color_override("font_color", UI.MUTED)
+	info.add_theme_font_size_override("font_size", 15)
+	v.add_child(info)
+	_evo_tokens = UI.title("", 22, UI.ACCENT_2)
+	v.add_child(_evo_tokens)
+	_evo_list = VBoxContainer.new()
+	_evo_list.add_theme_constant_override("separation", 10)
+	v.add_child(_evo_list)
+	v.add_child(UI.title("LEVELS", 16))
+	for i in range(1, Evo.MAX_LEVEL + 1):
+		var l := Label.new()
+		l.text = "LV %d   %s" % [i, Evo.PERKS[i]]
+		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		l.add_theme_font_size_override("font_size", 15)
+		l.add_theme_color_override("font_color", UI.TEXT if i < 7 else UI.ACCENT_2)
+		v.add_child(l)
+	var all := CheckButton.new()
+	all.text = "Unlock all levels (testing)"
+	all.button_pressed = Evo.unlock_all()
+	all.custom_minimum_size = Vector2(0, 50)
+	all.toggled.connect(func(on: bool) -> void:
+		Evo.set_unlock_all(on)
+		_on_evo_changed()
+	)
+	v.add_child(all)
+	_refresh_evo_page()
+
+
+func _refresh_evo_page() -> void:
+	if _evo_list == null:
+		return
+	_evo_tokens.text = "EVO TOKENS:  %d" % Evo.tokens()
+	for c in _evo_list.get_children():
+		c.queue_free()
+	for gid: String in Evo.THEMES.keys():
+		_evo_list.add_child(_evo_card(gid))
+
+
+func _evo_card(gid: String) -> Control:
+	var th := Evo.theme(gid)
+	var col: Color = th["a"]
+	var panel := PanelContainer.new()
+	panel.add_theme_stylebox_override("panel", UI.box(Color(col.r * 0.12, col.g * 0.12, col.b * 0.12, 0.92), 6, 0.0, col if gid == primary else Color(col.r, col.g, col.b, 0.35), 2))
+	var m := MarginContainer.new()
+	for side in ["left", "right", "top", "bottom"]:
+		m.add_theme_constant_override("margin_" + side, 10)
+	panel.add_child(m)
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 6)
+	m.add_child(v)
+	var lv := Evo.level(gid)
+	var earned := Evo.earned_level(gid)
+	v.add_child(UI.title("%s   •   %s" % [th["name"], (Catalog.GUNS[gid] as Dictionary)["name"]], 20, col.lightened(0.3)))
+	var tag := Label.new()
+	tag.text = String(th["tagline"])
+	tag.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	tag.add_theme_font_size_override("font_size", 14)
+	tag.add_theme_color_override("font_color", UI.MUTED)
+	v.add_child(tag)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 8)
+	v.add_child(row)
+	var lvl := UI.title("LV %d / %d" % [earned, Evo.MAX_LEVEL], 18, UI.TEXT)
+	lvl.custom_minimum_size = Vector2(96, 0)
+	row.add_child(lvl)
+	var bar := ProgressBar.new()
+	bar.show_percentage = false
+	bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	bar.custom_minimum_size = Vector2(0, 14)
+	bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	var fill := UI.box(col, 3)
+	bar.add_theme_stylebox_override("fill", fill)
+	bar.add_theme_stylebox_override("background", UI.box(Color(1, 1, 1, 0.08), 3))
+	var prog: Array = Evo.progress(gid)
+	bar.max_value = maxi(1, int(prog[1]))
+	bar.value = int(prog[1]) if int(prog[1]) == 0 else int(prog[0])
+	if int(prog[1]) == 0:
+		bar.max_value = 1
+		bar.value = 1
+	row.add_child(bar)
+	var xpl := Label.new()
+	xpl.text = "MAX" if int(prog[1]) == 0 else "%d / %d XP" % [int(prog[0]), int(prog[1])]
+	xpl.add_theme_font_size_override("font_size", 14)
+	row.add_child(xpl)
+	var next := Label.new()
+	if earned >= Evo.MAX_LEVEL:
+		next.text = "Fully evolved"
+	else:
+		next.text = "Next  LV %d:  %s" % [earned + 1, Evo.PERKS[earned + 1]]
+	if Evo.unlock_all():
+		next.text += "   (showing LV 7: unlock all is on)"
+	next.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	next.add_theme_font_size_override("font_size", 14)
+	next.add_theme_color_override("font_color", UI.ACCENT_2)
+	v.add_child(next)
+	var btns := HBoxContainer.new()
+	btns.add_theme_constant_override("separation", 6)
+	v.add_child(btns)
+	var equip := Button.new()
+	equip.text = "EQUIPPED" if gid == primary else "EQUIP"
+	equip.disabled = gid == primary
+	equip.custom_minimum_size = Vector2(0, 48)
+	equip.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	equip.pressed.connect(func() -> void:
+		_set_primary(gid)
+		_refresh_evo_page()
+	)
+	btns.add_child(equip)
+	var cost := Evo.upgrade_cost(gid)
+	var up := Button.new()
+	up.text = "MAXED" if cost == 0 else "UPGRADE  %d" % cost
+	up.disabled = cost == 0 or Evo.tokens() < cost
+	up.custom_minimum_size = Vector2(0, 48)
+	up.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	up.pressed.connect(func() -> void:
+		if Evo.upgrade(gid):
+			_on_evo_changed()
+	)
+	btns.add_child(up)
+	var onoff := Button.new()
+	onoff.text = "EVO ON" if Evo.enabled(gid) else "EVO OFF"
+	onoff.custom_minimum_size = Vector2(0, 48)
+	onoff.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	onoff.pressed.connect(func() -> void:
+		Evo.set_enabled(gid, not Evo.enabled(gid))
+		_on_evo_changed()
+	)
+	btns.add_child(onoff)
+	if lv == 0 and not Evo.enabled(gid):
+		panel.modulate = Color(1, 1, 1, 0.6)
+	return panel
+
+
+func _on_evo_changed() -> void:
+	_refresh_evo_page()
+	_rebuild_preview()
+	evo_changed.emit()
 
 
 func _swatch(text: String, c: Color, on_press: Callable) -> Button:
@@ -533,7 +697,20 @@ func _rebuild_preview() -> void:
 	_preview_soldier.setup(world, outfit, Color(1.0, 0.65, 0.25), primary)
 	_preview_soldier.set_motion(0.0, 0.0, 0.0, 0.0)
 	_preview_soldier.rotation_degrees.y = 200.0
-	_gun_label.text = "%s   •   %s" % [String((Catalog.GUNS[primary] as Dictionary)["name"]), outfit.to_upper()]
+	var gun_name := String((Catalog.GUNS[primary] as Dictionary)["name"])
+	var lv := Evo.level(primary)
+	EvoFx.apply_skin(_preview_soldier.get("gun_mesh"), primary, lv)
+	if _preview_spirit != null:
+		_preview_spirit.queue_free()
+		_preview_spirit = null
+	if lv > 0:
+		gun_name = "%s  LV %d" % [Evo.theme(primary)["name"], lv]
+	if lv >= 6:
+		# The spirit animal looms behind your soldier.
+		_preview_spirit = EvoFx.make_spirit(primary, 2.6, true)
+		_preview_spirit.position = Vector3(0.0, 1.15, -1.6)
+		_preview_root.add_child(_preview_spirit)
+	_gun_label.text = "%s   •   %s" % [gun_name, outfit.to_upper()]
 
 
 # ------------------------------------------------------------------------------
@@ -604,14 +781,14 @@ func open(world_parent: Node3D) -> void:
 	if menu_cam.get_parent() == null:
 		world_parent.add_child(menu_cam)
 	menu_cam.current = true
-	if _preview_soldier == null:
-		_rebuild_preview()
 	if discovery != null:
 		discovery.start_listen()
 		if not discovery.rooms_changed.is_connected(_refresh_rooms):
 			discovery.rooms_changed.connect(_refresh_rooms)
 	_refresh_rooms()
 	_update_level()
+	_refresh_evo_page()
+	_rebuild_preview()
 
 
 func close() -> void:
@@ -643,6 +820,8 @@ func _refresh_rooms() -> void:
 func _process(delta: float) -> void:
 	if _preview_soldier != null and visible:
 		_preview_soldier.rotation.y += delta * 0.35
+	if _preview_spirit != null and visible:
+		_preview_spirit.position.y = 1.15 + sin(Time.get_ticks_msec() * 0.0015) * 0.05
 	if not visible or menu_cam == null or not menu_cam.is_inside_tree():
 		return
 	_orbit_t += delta * 0.05

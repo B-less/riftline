@@ -8,6 +8,7 @@ extends Node
 
 const HostileBot := preload("res://game/ai/hostile_bot.gd")
 const RemoteAvatar := preload("res://game/net/remote_avatar.gd")
+const Evo := preload("res://game/evo/evo.gd")
 const Discovery := preload("res://game/net/lan_discovery.gd")
 const Soldier := preload("res://game/actors/soldier.gd")
 
@@ -35,6 +36,7 @@ var player  # PlayerController
 var weapons: Node
 var fx: Node
 var sfx: Node
+var evo_fx: Node
 var grenades: Node
 var pickups: Node
 # Battle Royale
@@ -542,7 +544,7 @@ func host_game(p_map: String = "port") -> String:
 	multiplayer.multiplayer_peer = peer
 	mode = Mode.HOST
 	_match_over = false
-	roster = {1: {"name": local_name, "kills": 0, "deaths": 0, "outfit": local_outfit, "gun": local_gun}}
+	roster = {1: {"name": local_name, "kills": 0, "deaths": 0, "outfit": local_outfit, "gun": local_gun, "evo": Evo.levels()}}
 	_hp = {1: 100}
 	_alive_srv = {1: true}
 	var ips := Discovery.local_ips()
@@ -954,6 +956,8 @@ func _get_avatar(id: int) -> Node3D:
 	av.display_name = String(roster.get(id, {}).get("name", "Player"))
 	av.outfit = String(roster.get(id, {}).get("outfit", "Urban"))
 	av.gun = String(roster.get(id, {}).get("gun", "ar"))
+	av.evo = roster.get(id, {}).get("evo", {}) as Dictionary
+	av.evo_fx = evo_fx
 	add_child(av)
 	_avatars[id] = av
 	if br != null:
@@ -1004,7 +1008,7 @@ func _net_gun(id: String) -> void:
 
 func _on_connected() -> void:
 	hud_event.emit("status", {"text": "Connected"})
-	_net_hello.rpc_id(1, local_name, local_outfit, local_gun)
+	_net_hello.rpc_id(1, local_name, local_outfit, local_gun, Evo.levels())
 
 
 func _on_connection_failed() -> void:
@@ -1039,14 +1043,14 @@ func _on_peer_disconnected(id: int) -> void:
 
 
 @rpc("any_peer", "call_remote", "reliable")
-func _net_hello(player_name: String, outfit_name: String = "Urban", gun: String = "ar") -> void:
+func _net_hello(player_name: String, outfit_name: String = "Urban", gun: String = "ar", evo: Dictionary = {}) -> void:
 	if mode != Mode.HOST:
 		return
 	var id := multiplayer.get_remote_sender_id()
 	var clean := player_name.strip_edges().left(16)
 	if clean == "":
 		clean = "Player%d" % (id % 1000)
-	roster[id] = {"name": clean, "kills": 0, "deaths": 0, "outfit": outfit_name, "gun": gun}
+	roster[id] = {"name": clean, "kills": 0, "deaths": 0, "outfit": outfit_name, "gun": gun, "evo": evo}
 	_hp[id] = 100
 	if map_id != "port":
 		_net_map.rpc_id(id, map_id)
@@ -1070,6 +1074,28 @@ func _net_hello(player_name: String, outfit_name: String = "Urban", gun: String 
 	_net_respawned.rpc(id, _pick_spawn(_all_positions_except(id)))
 
 
+## Your Evo levels changed (upgrade, level-up, switch): tell everyone.
+func local_evo_changed() -> void:
+	if not is_networked():
+		return
+	if mode == Mode.HOST:
+		if roster.has(1):
+			roster[1]["evo"] = Evo.levels()
+			_net_roster.rpc(roster)
+	else:
+		_net_evo.rpc_id(1, Evo.levels())
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _net_evo(levels: Dictionary) -> void:
+	if mode != Mode.HOST:
+		return
+	var id := multiplayer.get_remote_sender_id()
+	if roster.has(id):
+		roster[id]["evo"] = levels
+		_net_roster.rpc(roster)
+
+
 @rpc("authority", "call_local", "reliable")
 func _net_roster(data: Dictionary) -> void:
 	roster = data
@@ -1077,6 +1103,7 @@ func _net_roster(data: Dictionary) -> void:
 		if roster.has(id):
 			(_avatars[id] as Node).call("set_display_name", String(roster[id]["name"]))
 			(_avatars[id] as Node).call("set_outfit", String(roster[id].get("outfit", "Urban")))
+			(_avatars[id] as Node).call("set_evo", roster[id].get("evo", {}) as Dictionary)
 	hud_event.emit("roster", {})
 
 
@@ -1188,6 +1215,8 @@ func _net_died(victim: int, killer: int, weapon: String, head: bool, impulse: Ve
 			av.call("die", impulse, head)
 		if killer == my_id():
 			kills += 1
+			if av != null:
+				weapons.call("evo_kill", av.global_position + Vector3(0, 1.0, 0), head)
 			weapons.emit_signal("hit_confirmed", true, head)
 			if sfx != null:
 				sfx.play("kill", -3.0)

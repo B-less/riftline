@@ -240,6 +240,26 @@ static func _inspect_special(p: Dictionary) -> Dictionary:
 	}, [[0.1, "cloth"], [0.6, "bolt_back"], [1.55, "bolt_fwd"], [2.0, "cloth"]])
 
 
+## Evo max-level inspect: the support hand lets go, the gun barrel-rolls a full
+## turn in the firing hand while the spirit animal is summoned, then it is held
+## out sideways to show off the glowing skin.
+static func evo_inspect(_p: Dictionary) -> Dictionary:
+	var off := Vector3(-0.08, -0.15, 0.05)
+	return clip("inspect_evo", 3.6, {
+		"root": [
+			k(0.0), k(0.3, Vector3(-0.03, 0.03, 0.0), Vector3(4, 10, 8), "out"),
+			k(0.6, Vector3(-0.04, 0.07, 0.0), Vector3(10, 18, -12)),
+			k(1.2, Vector3(-0.04, 0.08, 0.0), Vector3(10, 18, -372), "linear"),
+			k(1.42, Vector3(-0.05, 0.05, 0.02), Vector3(6, 24, -362), "out"),
+			k(1.9, Vector3(-0.09, 0.05, 0.07), Vector3(10, 46, -326)),
+			k(2.9, Vector3(-0.092, 0.053, 0.07), Vector3(12, 48, -323)),
+			k(3.3, Vector3(0.004, -0.004, 0), Vector3(-2, -3, -363), "out"),
+			k(3.6, Z, Vector3(0, 0, -360)),
+		],
+		"lh": [k(0.0), k(0.28, off), k(2.9, off), k(3.3, Z, Z, "out"), k(3.6)],
+	}, [[0.05, "evo_summon"], [0.6, "spin"], [1.42, "rattle"], [1.9, "evo_roar"], [3.25, "cloth"]])
+
+
 static func _inspect_long(p: Dictionary) -> Dictionary:
 	# Extended showcase: side view, flip, then the weapon's special move.
 	var parts: Array = [_inspect_side(p), _inspect_flip(p), _inspect_special(p)]

@@ -4,6 +4,7 @@ extends StaticBody3D
 ## to the host (the host owns health and decides kills).
 
 const Soldier := preload("res://game/actors/soldier.gd")
+const EvoFx := preload("res://game/evo/evo_fx.gd")
 
 var peer_id: int = 0
 var display_name: String = "Player"
@@ -11,6 +12,8 @@ var match_node: Node
 var world: Node
 var fx: Node
 var sfx: Node
+var evo_fx: Node
+var evo: Dictionary = {}   # their Evo levels: gun -> level
 var dead: bool = false
 
 var soldier: Node3D  # Soldier
@@ -81,6 +84,7 @@ func _ready() -> void:
 	_flash.material_override = mat
 	_flash.visible = false
 	soldier.muzzle.add_child(_flash)
+	_apply_evo()
 	visible = false
 
 
@@ -155,6 +159,23 @@ func set_gun(id: String) -> void:
 		_flash.get_parent().remove_child(_flash)
 	soldier.set_gun(id)
 	soldier.muzzle.add_child(_flash)
+	_apply_evo()
+
+
+## Their Evo gun levels (from the roster).
+func set_evo(levels: Dictionary) -> void:
+	evo = levels
+	_apply_evo()
+
+
+func _evo_level() -> int:
+	return int(evo.get(gun, 0))
+
+
+func _apply_evo() -> void:
+	if soldier == null:
+		return
+	EvoFx.apply_skin(soldier.get("gun_mesh"), gun, _evo_level())
 
 
 func show_fire(from: Vector3, to: Vector3) -> void:
@@ -163,8 +184,12 @@ func show_fire(from: Vector3, to: Vector3) -> void:
 	var muzzle: Marker3D = soldier.muzzle
 	if sfx != null:
 		sfx.play_at("shot_rifle", muzzle.global_position, 0.0)
-	if fx != null:
+	var lv := _evo_level()
+	if lv >= 2 and evo_fx != null:
+		evo_fx.tracer(muzzle.global_position, to, gun)
+	elif fx != null:
 		fx.tracer(muzzle.global_position, to)
+	if fx != null:
 		var space := get_world_3d().direct_space_state
 		var dir := (to - from).normalized()
 		var q := PhysicsRayQueryParameters3D.create(from, to + dir * 0.1, 1, [get_rid()])
@@ -177,6 +202,8 @@ func show_fire(from: Vector3, to: Vector3) -> void:
 			if col != null and col.has_meta("hit_target"):
 				surface = "flesh"
 			fx.impact(hit["position"], hit["normal"], surface, col)
+			if lv >= 3 and evo_fx != null:
+				evo_fx.impact(hit["position"], hit["normal"], gun)
 
 
 func die(impulse: Vector3, head: bool) -> void:
@@ -226,5 +253,6 @@ func set_outfit(o: String) -> void:
 	add_child(soldier)
 	soldier.setup(world, outfit, color_for(peer_id), gun)
 	soldier.muzzle.add_child(_flash)
+	_apply_evo()
 	if dead:
 		soldier.visible = false

@@ -12,6 +12,8 @@ const Models := preload("res://game/weapons/weapon_models.gd")
 const Clips := preload("res://game/weapons/clips.gd")
 const Catalog := preload("res://game/weapons/gun_catalog.gd")
 const GunModel := preload("res://game/weapons/gun_model.gd")
+const Evo := preload("res://game/evo/evo.gd")
+const EvoFx := preload("res://game/evo/evo_fx.gd")
 
 ## Primary, secondary, melee.
 var loadout: Array[String] = ["ar", "pistol", "knife"]
@@ -163,6 +165,8 @@ var grenade_factory: Callable
 var _rng := RandomNumberGenerator.new()
 var models: RefCounted
 var camo: String = "Factory"
+var evo_fx: Node   # EvoFx (themed tracers, impacts, kill effects, spirits)
+var _evo_surge: float = 0.0
 
 
 func set_camo(camo_name: String) -> void:
@@ -250,6 +254,7 @@ func _make_weapon(id: String) -> Dictionary:
 		"ammo": int(def["mag"]), "reserve": int(def["reserve"]), "drawn": false,
 	}
 	_add_muzzle_flash(w)
+	_apply_evo(w)
 	var lh: Node3D = model["parts"]["lh"]
 	var lh_rest: Transform3D = lh.get_meta("rest")
 	clips["throw"] = Clips.throw_clip(lh_rest.origin)
@@ -262,6 +267,88 @@ func _build_weapons() -> void:
 	weapons.clear()
 	for id in loadout:
 		weapons.append(_make_weapon(id))
+
+
+# ==============================================================================
+# EVO GUNS
+# ==============================================================================
+
+## Re-apply Evo skins and effects (after an upgrade or a switch in the menu).
+func refresh_evo() -> void:
+	for w in weapons:
+		_apply_evo(w)
+
+
+func evo_level() -> int:
+	if weapons.is_empty():
+		return 0
+	return int(current().get("evo", 0))
+
+
+func _apply_evo(w: Dictionary) -> void:
+	var def: Dictionary = w["def"]
+	var id := String(def.get("id", ""))
+	var lv := 0 if bool(w.get("empty", false)) else Evo.level(id)
+	w["evo"] = lv
+	var model: Dictionary = w["model"]
+	var mesh: MeshInstance3D = model.get("gun_mesh")
+	if w.has("evo_trail") and is_instance_valid(w["evo_trail"]):
+		(w["evo_trail"] as Node).queue_free()
+	w.erase("evo_trail")
+	w["evo_mat"] = EvoFx.apply_skin(mesh, id, lv)
+	(w["clips"] as Dictionary).erase("evo_inspect")
+	# Muzzle flash takes the Evo colour from level 2.
+	var flash: Node3D = w.get("flash")
+	if flash != null:
+		var col := Color(1.0, 0.9, 0.7)
+		if lv >= 2:
+			col = (Evo.theme(id)["b"] as Color).lerp(Color.WHITE, 0.25)
+		var fm: StandardMaterial3D = (flash.get_child(0) as MeshInstance3D).material_override
+		fm.albedo_color = col
+	if lv <= 0 or mesh == null:
+		return
+	if lv >= 4:
+		var aabb := mesh.get_aabb()
+		var trail := EvoFx.make_trail(id, aabb.size.z)
+		trail.position = aabb.get_center()
+		mesh.add_child(trail)
+		w["evo_trail"] = trail
+	if lv >= 7 and def.has("profile"):
+		w["clips"]["evo_inspect"] = Clips.evo_inspect(def["profile"])
+
+
+## An enemy died to your gun: Evo kill effects (level 5+).
+func evo_kill(pos: Vector3, headshot: bool) -> void:
+	var lv := evo_level()
+	if lv < 5 or evo_fx == null:
+		return
+	evo_fx.kill(pos, String(current()["def"]["id"]), lv, headshot)
+	_evo_surge = 1.0
+
+
+func _evo_summon() -> void:
+	if evo_fx == null or evo_level() < 6:
+		return
+	evo_fx.summon_view(self, Vector3(0.2, 0.05, -1.0), String(current()["def"]["id"]), 0.62, 3.3)
+	_evo_surge = 1.0
+
+
+func _update_evo(delta: float) -> void:
+	var w := current()
+	var lv := int(w.get("evo", 0))
+	if lv <= 0:
+		return
+	_evo_surge = maxf(0.0, _evo_surge - delta * 0.9)
+	var mat: ShaderMaterial = w.get("evo_mat")
+	if mat != null:
+		mat.set_shader_parameter("surge", _evo_surge * _evo_surge)
+	var trail: CPUParticles3D = w.get("evo_trail")
+	if trail != null and is_instance_valid(trail):
+		# A stream while moving, short puffs when standing still.
+		var speed: float = Vector2(player.velocity.x, player.velocity.z).length()
+		var moving := speed > 0.8
+		var puff := fmod(_time, 1.6) < (0.35 if quality > 0 else 0.15)
+		trail.emitting = (moving or puff) and not showcase_hidden
 
 
 ## Swap the primary weapon (from the Loadout screen).
@@ -355,13 +442,21 @@ func request_inspect(long: bool) -> void:
 	if is_sprinting():
 		return
 	var clips: Dictionary = current()["clips"]
+	var evo_clip: Dictionary = clips.get("evo_inspect", {})
 	if long:
-		if action_kind == "inspect" and String(action["name"]) == "inspect_long":
+		if action_kind == "inspect" and (String(action["name"]) == "inspect_long" or String(action["name"]) == "inspect_evo"):
 			return
 		_cancel_action()
+		if not evo_clip.is_empty():
+			_play(evo_clip, "inspect")
+			return
 		_play(clips["inspect_long"], "inspect")
+		_evo_summon()
 		return
 	if action_kind == "inspect":
+		return
+	if not evo_clip.is_empty() and _rng.randf() < 0.35:
+		_play(evo_clip, "inspect")
 		return
 	var options: Array = clips["inspects"]
 	var pick: Dictionary = options[_rng.randi() % options.size()]
@@ -608,6 +703,11 @@ func _on_event(ev: String) -> void:
 			_melee(false)
 		"melee_heavy":
 			_melee(true)
+		"evo_summon":
+			_evo_summon()
+		"evo_roar":
+			_evo_surge = 1.0
+			_play_sound("evo_roar", -4.0)
 		_:
 			_play_sound(ev, -6.0 if ev == "cloth" else -3.0)
 
@@ -683,6 +783,7 @@ func _process(delta: float) -> void:
 	_compose_parts(delta)
 	_update_arms()
 	_update_flash(delta)
+	_update_evo(delta)
 	if showcase:
 		_update_showcase(delta)
 	_trigger_was = trigger_held
@@ -819,7 +920,12 @@ func _fire(w: Dictionary) -> void:
 	var markers: Dictionary = w["model"]["markers"]
 	var muzzle: Marker3D = markers["muzzle"]
 	var every := int(def["tracer_every"])
-	if fx != null and every > 0 and _shots_in_burst % every == 1:
+	var lv := int(w.get("evo", 0))
+	if lv >= 2 and evo_fx != null:
+		# Evo tracers: every shot on single-shot guns, every other shot on autos.
+		if not bool(def["auto"]) or _shots_in_burst % 2 == 1:
+			evo_fx.tracer(muzzle.global_position, end_point, String(def["id"]))
+	elif fx != null and every > 0 and _shots_in_burst % every == 1:
 		fx.tracer(muzzle.global_position, end_point)
 	if fx != null:
 		var eject: Marker3D = markers["eject"]
@@ -860,6 +966,9 @@ func _apply_hit(hit: Dictionary, damage: int, head_mult: float) -> void:
 			fx.damage_number(pos, int(res.get("damage", damage)), bool(res.get("headshot", false)))
 		var killed := bool(res.get("killed", false))
 		var head := bool(res.get("headshot", false))
+		_evo_impact(pos, normal)
+		if killed:
+			evo_kill(pos, head)
 		hit_confirmed.emit(killed, head)
 		_play_sound("kill" if killed else ("headshot" if head else "hitmarker"), -4.0)
 		return
@@ -868,6 +977,12 @@ func _apply_hit(hit: Dictionary, damage: int, head_mult: float) -> void:
 		surface = String(collider.get_meta("surface"))
 	if fx != null:
 		fx.impact(pos, normal, surface, collider)
+	_evo_impact(pos, normal)
+
+
+func _evo_impact(pos: Vector3, normal: Vector3) -> void:
+	if evo_fx != null and evo_level() >= 3:
+		evo_fx.impact(pos, normal, String(current()["def"]["id"]))
 
 
 func _melee(heavy: bool) -> void:
@@ -1088,6 +1203,9 @@ func _update_flash(_delta: float) -> void:
 		var s := _rng.randf_range(0.8, 1.25)
 		flash.scale = Vector3(s, s, s)
 	_flash_light.visible = on and quality > 0
+	if on and _flash_t < 0.001 + _delta:
+		var lv := evo_level()
+		_flash_light.light_color = (Evo.theme(String(current()["def"]["id"]))["a"] as Color).lerp(Color.WHITE, 0.3) if lv >= 2 else Color(1.0, 0.72, 0.4)
 	if on:
 		_flash_light.global_position = (flash.get_parent() as Node3D).global_position
 

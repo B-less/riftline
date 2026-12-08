@@ -152,7 +152,7 @@ func build(id: String, def: Dictionary) -> Dictionary:
 	return {
 		"root": root, "markers": markers, "skeleton": sk, "links": links,
 		"parts": {"body": body, "mag": mag_proxy, "bolt": bolt_proxy, "rh": rh, "lh": lh},
-		"profile": profile, "ads_pos": ads_pos, "sight": sight,
+		"profile": profile, "ads_pos": ads_pos, "sight": sight, "gun_mesh": mi,
 	}
 
 
