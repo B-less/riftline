@@ -9,6 +9,7 @@ extends Node
 const HostileBot := preload("res://game/ai/hostile_bot.gd")
 const RemoteAvatar := preload("res://game/net/remote_avatar.gd")
 const Discovery := preload("res://game/net/lan_discovery.gd")
+const Soldier := preload("res://game/actors/soldier.gd")
 
 const PORT := 24570
 const MAX_PLAYERS := 16
@@ -34,6 +35,12 @@ var grenades: Node
 var discovery: Node
 
 var local_name: String = "Player"
+var local_outfit: String = "Woodland"
+var local_body: Node3D          # your own soldier, shown during emotes
+var _emote_cam: Camera3D
+var _emote_t: float = -1.0
+var _emote_len: float = 0.0
+var _emote_orbit: float = 0.0
 var difficulty: int = 1
 const DIFFICULTY_NAMES := ["EASY", "NORMAL", "HARD"]
 var health: int = 100
@@ -79,6 +86,91 @@ func setup() -> void:
 	weapons.grenade_thrown.connect(_on_local_grenade)
 	weapons.fired.connect(_on_local_fired)
 	grenades.exploded.connect(_on_grenade_exploded)
+
+
+# ==============================================================================
+# EMOTES
+# ==============================================================================
+
+func _ensure_body() -> void:
+	if local_body != null and local_body.get("outfit") == local_outfit:
+		return
+	if local_body != null:
+		local_body.queue_free()
+	local_body = Soldier.new()
+	player.add_child(local_body)
+	local_body.setup(world, local_outfit, Color(1.0, 0.65, 0.25))
+	local_body.visible = false
+	if _emote_cam == null:
+		_emote_cam = Camera3D.new()
+		_emote_cam.fov = 60.0
+		player.add_child(_emote_cam)
+
+
+func set_outfit(o: String) -> void:
+	local_outfit = o
+	if local_body != null:
+		_ensure_body()
+
+
+func is_emoting() -> bool:
+	return _emote_t >= 0.0
+
+
+func local_emote(emote_name: String) -> void:
+	if not alive or mode == Mode.MENU or not player.is_on_floor():
+		return
+	if is_emoting():
+		_end_emote()
+		return
+	_ensure_body()
+	local_body.visible = true
+	local_body.rotation = Vector3.ZERO
+	_emote_len = local_body.play_emote(emote_name)
+	if _emote_len <= 0.0:
+		local_body.visible = false
+		return
+	_emote_t = 0.0
+	_emote_orbit = 0.0
+	player.set("frozen", true)
+	weapons.set_alive(false)
+	_emote_cam.current = true
+	if is_networked():
+		_net_emote.rpc(emote_name)
+
+
+func _end_emote() -> void:
+	if not is_emoting():
+		return
+	_emote_t = -1.0
+	if local_body != null:
+		local_body.stop_emote()
+		local_body.visible = false
+	if alive:
+		player.set("frozen", false)
+		weapons.set_alive(true)
+		player.camera.current = true
+
+
+func _update_emote(delta: float) -> void:
+	if not is_emoting():
+		return
+	_emote_t += delta
+	_emote_orbit += delta * 0.5
+	# Third-person camera swinging around to the front of your soldier.
+	var yaw := PI + sin(_emote_orbit) * 0.9
+	var eye := Vector3(sin(yaw) * 3.0, 1.7, cos(yaw) * 3.0)
+	_emote_cam.position = eye
+	_emote_cam.look_at(player.global_position + Vector3(0, 1.0, 0), Vector3.UP)
+	if _emote_t >= _emote_len or not alive:
+		_end_emote()
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _net_emote(emote_name: String) -> void:
+	var av := _get_avatar(multiplayer.get_remote_sender_id())
+	if av != null:
+		av.call("play_emote", emote_name)
 
 
 func my_id() -> int:
@@ -139,7 +231,7 @@ func host_game() -> String:
 	multiplayer.multiplayer_peer = peer
 	mode = Mode.HOST
 	_match_over = false
-	roster = {1: {"name": local_name, "kills": 0, "deaths": 0}}
+	roster = {1: {"name": local_name, "kills": 0, "deaths": 0, "outfit": local_outfit}}
 	_hp = {1: 100}
 	_alive_srv = {1: true}
 	var ips := Discovery.local_ips()
@@ -242,6 +334,7 @@ func _spawn_local(pos: Vector3) -> void:
 func _local_die(killer: String, weapon: String, head: bool) -> void:
 	if not alive:
 		return
+	_end_emote()
 	alive = false
 	health = 0
 	deaths += 1
@@ -289,6 +382,7 @@ func _add_feed(killer: String, victim: String, weapon: String, head: bool) -> vo
 
 
 func _process(delta: float) -> void:
+	_update_emote(delta)
 	for e in kill_feed:
 		e["t"] = float(e["t"]) + delta
 	# Death camera: drop and roll.
@@ -437,6 +531,7 @@ func _get_avatar(id: int) -> Node3D:
 	av.fx = fx
 	av.sfx = sfx
 	av.display_name = String(roster.get(id, {}).get("name", "Player"))
+	av.outfit = String(roster.get(id, {}).get("outfit", "Urban"))
 	add_child(av)
 	_avatars[id] = av
 	return av
@@ -470,7 +565,7 @@ func _net_grenade_exploded(id: int, pos: Vector3) -> void:
 
 func _on_connected() -> void:
 	hud_event.emit("status", {"text": "Connected"})
-	_net_hello.rpc_id(1, local_name)
+	_net_hello.rpc_id(1, local_name, local_outfit)
 
 
 func _on_connection_failed() -> void:
@@ -502,14 +597,14 @@ func _on_peer_disconnected(id: int) -> void:
 
 
 @rpc("any_peer", "call_remote", "reliable")
-func _net_hello(player_name: String) -> void:
+func _net_hello(player_name: String, outfit_name: String = "Urban") -> void:
 	if mode != Mode.HOST:
 		return
 	var id := multiplayer.get_remote_sender_id()
 	var clean := player_name.strip_edges().left(16)
 	if clean == "":
 		clean = "Player%d" % (id % 1000)
-	roster[id] = {"name": clean, "kills": 0, "deaths": 0}
+	roster[id] = {"name": clean, "kills": 0, "deaths": 0, "outfit": outfit_name}
 	_hp[id] = 100
 	_alive_srv[id] = true
 	_net_roster.rpc(roster)
@@ -527,6 +622,7 @@ func _net_roster(data: Dictionary) -> void:
 	for id: int in _avatars.keys():
 		if roster.has(id):
 			(_avatars[id] as Node).call("set_display_name", String(roster[id]["name"]))
+			(_avatars[id] as Node).call("set_outfit", String(roster[id].get("outfit", "Urban")))
 	hud_event.emit("roster", {})
 
 

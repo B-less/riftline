@@ -104,7 +104,14 @@ func _setup_menu() -> void:
 	menu = MenuScript.new()
 	menu.name = "Menu"
 	menu.discovery = game.discovery
+	menu.world = world
 	add_child(menu)
+	game.local_outfit = menu.outfit
+	weapons.set_camo(menu.camo)
+	menu.loadout_changed.connect(func(o: String, c: String) -> void:
+		game.set_outfit(o)
+		weapons.set_camo(c)
+	)
 	menu.practice_requested.connect(func(d: int, n: int) -> void:
 		game.local_name = menu.player_name()
 		_enter_game()
@@ -1666,6 +1673,16 @@ class TouchHUD extends CanvasLayer:
 		add_child(_toast_label)
 
 		var top_bar := get_node("TopBar") as HBoxContainer
+		var emote_btn := Button.new()
+		emote_btn.text = "EMOTE"
+		emote_btn.custom_minimum_size = Vector2(90, 44)
+		emote_btn.pressed.connect(func() -> void:
+			_emote_panel.visible = not _emote_panel.visible
+		)
+		top_bar.add_child(emote_btn)
+		top_bar.move_child(emote_btn, 1)
+		_build_emote_panel()
+
 		var score_btn := Button.new()
 		score_btn.text = "SCORE"
 		score_btn.custom_minimum_size = Vector2(90, 44)
@@ -1708,6 +1725,48 @@ class TouchHUD extends CanvasLayer:
 				b.label_text = "NADE %d" % n
 				b.queue_redraw()
 			)
+
+	var _emote_panel: PanelContainer
+
+	func _build_emote_panel() -> void:
+		_emote_panel = PanelContainer.new()
+		_emote_panel.visible = false
+		_emote_panel.set_anchors_preset(Control.PRESET_CENTER)
+		_emote_panel.offset_left = -280.0
+		_emote_panel.offset_right = 280.0
+		_emote_panel.offset_top = -150.0
+		_emote_panel.offset_bottom = 150.0
+		var sb := StyleBoxFlat.new()
+		sb.bg_color = Color(0.05, 0.06, 0.08, 0.85)
+		sb.set_corner_radius_all(12)
+		sb.content_margin_left = 14
+		sb.content_margin_right = 14
+		sb.content_margin_top = 10
+		sb.content_margin_bottom = 10
+		_emote_panel.add_theme_stylebox_override("panel", sb)
+		add_child(_emote_panel)
+		var v := VBoxContainer.new()
+		_emote_panel.add_child(v)
+		var t := Label.new()
+		t.text = "EMOTES"
+		t.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		t.add_theme_color_override("font_color", Color(1.0, 0.78, 0.35))
+		v.add_child(t)
+		var grid := GridContainer.new()
+		grid.columns = 3
+		grid.add_theme_constant_override("h_separation", 8)
+		grid.add_theme_constant_override("v_separation", 8)
+		v.add_child(grid)
+		for e: String in preload("res://game/actors/soldier.gd").EMOTES.keys():
+			var b := Button.new()
+			b.text = e
+			b.custom_minimum_size = Vector2(170, 52)
+			b.pressed.connect(func() -> void:
+				_emote_panel.visible = false
+				if game != null:
+					game.local_emote(e)
+			)
+			grid.add_child(b)
 
 	func toast(text: String, duration: float = 3.0) -> void:
 		_toast_label.text = text
@@ -2044,7 +2103,7 @@ class TouchHUD extends CanvasLayer:
 			_settings_panel.position = (vp - _settings_panel.size) * 0.5
 
 	func _input(event: InputEvent) -> void:
-		if not visible or _settings_panel.visible:
+		if not visible or _settings_panel.visible or (_emote_panel != null and _emote_panel.visible):
 			return
 
 		if _edit_mode:

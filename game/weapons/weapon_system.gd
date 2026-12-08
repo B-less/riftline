@@ -155,6 +155,14 @@ const MAX_GRENADES := 2
 var alive: bool = true
 var grenade_factory: Callable
 var _rng := RandomNumberGenerator.new()
+var models: RefCounted
+var camo: String = "Factory"
+
+
+func set_camo(camo_name: String) -> void:
+	camo = camo_name
+	if models != null:
+		models.call("apply_camo", camo_name)
 
 
 func setup(p_player: Node3D, p_camera: Camera3D, p_world: Node, p_fx: Node, p_sfx: Node) -> void:
@@ -167,7 +175,8 @@ func setup(p_player: Node3D, p_camera: Camera3D, p_world: Node, p_fx: Node, p_sf
 	pivot = Node3D.new()
 	pivot.name = "ViewmodelPivot"
 	add_child(pivot)
-	var models := Models.new(world)
+	models = Models.new(world)
+	models.apply_camo(camo)
 	var builders: Array[Callable] = [models.build_rifle, models.build_smg, models.build_pistol, models.build_knife]
 	for i in WEAPON_DEFS.size():
 		var def: Dictionary = WEAPON_DEFS[i]

@@ -338,6 +338,18 @@ static func merged_material(mat: Material) -> Material:
 	return v
 
 
+## Sets a shader parameter on a material and on its unit-box / merged copies.
+static func set_param_all(mat: ShaderMaterial, param: String, value: Variant) -> void:
+	mat.set_shader_parameter(param, value)
+	if _box_variants.has(mat):
+		(_box_variants[mat] as ShaderMaterial).set_shader_parameter(param, value)
+	if _merged_variants.has(mat):
+		(_merged_variants[mat] as ShaderMaterial).set_shader_parameter(param, value)
+	var bv: Variant = _box_variants.get(mat)
+	if bv != null and _merged_variants.has(bv):
+		(_merged_variants[bv] as ShaderMaterial).set_shader_parameter(param, value)
+
+
 ## Merges the unit-cube box children of `node` into one mesh per material.
 static func merge_boxes(node: Node3D) -> void:
 	var groups := {}

@@ -5,6 +5,10 @@ extends CanvasLayer
 signal practice_requested(difficulty: int, bots: int)
 signal host_requested
 signal join_requested(ip: String)
+signal loadout_changed(outfit: String, camo: String)
+
+const Soldier := preload("res://game/actors/soldier.gd")
+const Models := preload("res://game/weapons/weapon_models.gd")
 
 const PROFILE := "user://profile.cfg"
 
@@ -17,6 +21,14 @@ var _ip_edit: LineEdit
 var _rooms_box: VBoxContainer
 var _status: Label
 var _orbit_t: float = 0.0
+var world: Node
+var outfit: String = "Woodland"
+var camo: String = "Factory"
+var _loadout: PanelContainer
+var _preview_root: Node3D
+var _preview_soldier: Node3D
+var _preview_gun: Node3D
+var _preview_models: RefCounted
 
 
 func _ready() -> void:
@@ -68,6 +80,9 @@ func _ready() -> void:
 	_name_edit.text_changed.connect(func(_t: String) -> void: _save_name())
 	v.add_child(_label("CALLSIGN"))
 	v.add_child(_name_edit)
+	var lo := _button("LOADOUT  •  SKINS", Color(0.75, 0.55, 0.95))
+	lo.pressed.connect(_toggle_loadout)
+	v.add_child(lo)
 
 	v.add_child(_label("PRACTICE"))
 	var prow := HBoxContainer.new()
@@ -164,6 +179,8 @@ func player_name() -> String:
 func _load_name() -> String:
 	var cfg := ConfigFile.new()
 	if cfg.load(PROFILE) == OK:
+		outfit = String(cfg.get_value("profile", "outfit", "Woodland"))
+		camo = String(cfg.get_value("profile", "camo", "Factory"))
 		return String(cfg.get_value("profile", "name", ""))
 	return ""
 
@@ -171,7 +188,146 @@ func _load_name() -> String:
 func _save_name() -> void:
 	var cfg := ConfigFile.new()
 	cfg.set_value("profile", "name", _name_edit.text.strip_edges())
+	cfg.set_value("profile", "outfit", outfit)
+	cfg.set_value("profile", "camo", camo)
 	cfg.save(PROFILE)
+
+
+# ------------------------------------------------------------------------------
+# Loadout (skins) with a live 3D preview
+# ------------------------------------------------------------------------------
+
+func _toggle_loadout() -> void:
+	if _loadout == null:
+		_build_loadout()
+	_loadout.visible = not _loadout.visible
+
+
+func _swatch_button(text: String, c: Color, on_press: Callable) -> Button:
+	var b := Button.new()
+	b.text = text
+	b.custom_minimum_size = Vector2(128, 44)
+	var n := StyleBoxFlat.new()
+	n.bg_color = c
+	n.set_corner_radius_all(6)
+	n.border_color = Color(1, 1, 1, 0.35)
+	n.set_border_width_all(1)
+	var h := n.duplicate() as StyleBoxFlat
+	h.border_color = Color(1.0, 0.8, 0.35)
+	h.set_border_width_all(3)
+	b.add_theme_stylebox_override("normal", n)
+	b.add_theme_stylebox_override("hover", h)
+	b.add_theme_stylebox_override("pressed", h)
+	b.add_theme_color_override("font_color", Color.WHITE if c.get_luminance() < 0.55 else Color.BLACK)
+	b.add_theme_constant_override("outline_size", 3)
+	b.pressed.connect(on_press)
+	return b
+
+
+func _build_loadout() -> void:
+	_loadout = PanelContainer.new()
+	_loadout.set_anchors_preset(Control.PRESET_RIGHT_WIDE)
+	_loadout.offset_left = -640.0
+	_loadout.offset_right = -18.0
+	_loadout.offset_top = 18.0
+	_loadout.offset_bottom = -18.0
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.05, 0.06, 0.08, 0.92)
+	sb.set_corner_radius_all(10)
+	sb.content_margin_left = 16
+	sb.content_margin_right = 16
+	sb.content_margin_top = 12
+	sb.content_margin_bottom = 12
+	_loadout.add_theme_stylebox_override("panel", sb)
+	add_child(_loadout)
+	var h := HBoxContainer.new()
+	h.add_theme_constant_override("separation", 14)
+	_loadout.add_child(h)
+
+	# 3D preview in its own little world
+	var svc := SubViewportContainer.new()
+	svc.stretch = true
+	svc.custom_minimum_size = Vector2(250, 0)
+	svc.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	h.add_child(svc)
+	var sv := SubViewport.new()
+	sv.own_world_3d = true
+	sv.transparent_bg = true
+	svc.add_child(sv)
+	_preview_root = Node3D.new()
+	sv.add_child(_preview_root)
+	var env := WorldEnvironment.new()
+	var e := Environment.new()
+	e.background_mode = Environment.BG_CLEAR_COLOR
+	e.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	e.ambient_light_color = Color(0.55, 0.58, 0.65)
+	e.tonemap_mode = Environment.TONE_MAPPER_AGX
+	env.environment = e
+	_preview_root.add_child(env)
+	var key := DirectionalLight3D.new()
+	key.rotation_degrees = Vector3(-30, 35, 0)
+	key.light_energy = 1.4
+	_preview_root.add_child(key)
+	var rim := DirectionalLight3D.new()
+	rim.rotation_degrees = Vector3(-15, 200, 0)
+	rim.light_color = Color(1.0, 0.75, 0.45)
+	rim.light_energy = 0.9
+	_preview_root.add_child(rim)
+	var cam := Camera3D.new()
+	cam.fov = 38.0
+	_preview_root.add_child(cam)
+	cam.look_at_from_position(Vector3(0, 1.15, 3.6), Vector3(0, 0.95, 0))
+	_rebuild_preview()
+
+	var right := VBoxContainer.new()
+	right.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	right.add_theme_constant_override("separation", 8)
+	h.add_child(right)
+	var t := Label.new()
+	t.text = "LOADOUT"
+	t.add_theme_font_size_override("font_size", 24)
+	t.add_theme_color_override("font_color", Color(1.0, 0.78, 0.35))
+	right.add_child(t)
+	right.add_child(_label("OUTFIT"))
+	var og := GridContainer.new()
+	og.columns = 2
+	right.add_child(og)
+	for o: String in Soldier.OUTFITS.keys():
+		var oc: Color = (Soldier.OUTFITS[o] as Array)[0]
+		og.add_child(_swatch_button(o, oc, func() -> void:
+			outfit = o
+			_save_name()
+			_rebuild_preview()
+			loadout_changed.emit(outfit, camo)
+		))
+	right.add_child(_label("WEAPON CAMO"))
+	var cg := GridContainer.new()
+	cg.columns = 2
+	right.add_child(cg)
+	for c: String in Models.CAMOS.keys():
+		var arr: Array = Models.CAMOS[c]
+		var cc: Color = arr[1] if c != "Dragon Gold" else Color(1.0, 0.75, 0.3)
+		cg.add_child(_swatch_button(c, cc, func() -> void:
+			camo = c
+			_save_name()
+			loadout_changed.emit(outfit, camo)
+		))
+	var done := _button("DONE", Color(0.3, 0.75, 0.5))
+	done.pressed.connect(func() -> void: _loadout.visible = false)
+	right.add_child(done)
+	_loadout.visible = false
+
+
+func _rebuild_preview() -> void:
+	if _preview_root == null or world == null:
+		return
+	if _preview_soldier != null:
+		_preview_soldier.queue_free()
+	_preview_soldier = Soldier.new()
+	_preview_root.add_child(_preview_soldier)
+	_preview_soldier.setup(world, outfit, Color(1.0, 0.65, 0.25))
+	_preview_soldier.set_motion(0.0, 0.0, 0.0, 0.0)
+	_preview_soldier.rotation_degrees.y = 200.0
 
 
 func set_status(t: String) -> void:
@@ -214,6 +370,8 @@ func _refresh_rooms() -> void:
 
 
 func _process(delta: float) -> void:
+	if _preview_soldier != null and _loadout != null and _loadout.visible:
+		_preview_soldier.rotation.y += delta * 0.6
 	if not visible or menu_cam == null or not menu_cam.is_inside_tree():
 		return
 	_orbit_t += delta * 0.06

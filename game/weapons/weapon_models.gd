@@ -59,6 +59,47 @@ func _init(p_world: Node) -> void:
 
 
 # ------------------------------------------------------------------------------
+# Weapon camos (skins)
+# ------------------------------------------------------------------------------
+
+## name -> [metal base, polymer base, furniture base, camo amount, camo A, camo B, scale, digital, metallic, roughness]
+const CAMOS := {
+	"Factory": [Color(0.11, 0.115, 0.12), Color(0.085, 0.085, 0.08), Color(0.55, 0.47, 0.34), 0.0, Color(), Color(), 1.0, 0.0, 0.75, 0.42],
+	"Woodland": [Color(0.12, 0.13, 0.1), Color(0.24, 0.27, 0.17), Color(0.3, 0.33, 0.2), 1.0, Color(0.13, 0.17, 0.09), Color(0.38, 0.3, 0.18), 1.2, 0.0, 0.5, 0.55],
+	"Digital": [Color(0.18, 0.19, 0.2), Color(0.42, 0.43, 0.45), Color(0.5, 0.52, 0.55), 1.0, Color(0.2, 0.21, 0.23), Color(0.72, 0.73, 0.75), 1.5, 1.0, 0.4, 0.5],
+	"Desert Tiger": [Color(0.3, 0.25, 0.18), Color(0.7, 0.58, 0.38), Color(0.74, 0.62, 0.42), 1.0, Color(0.45, 0.33, 0.18), Color(0.16, 0.12, 0.08), 2.2, 0.0, 0.3, 0.6],
+	"Arctic": [Color(0.75, 0.77, 0.8), Color(0.88, 0.9, 0.92), Color(0.9, 0.92, 0.94), 1.0, Color(0.62, 0.66, 0.7), Color(0.98, 0.98, 0.99), 1.0, 0.0, 0.3, 0.5],
+	"Crimson": [Color(0.12, 0.05, 0.05), Color(0.5, 0.07, 0.06), Color(0.6, 0.1, 0.08), 1.0, Color(0.25, 0.03, 0.03), Color(0.08, 0.06, 0.06), 1.4, 0.0, 0.6, 0.4],
+	"Obsidian": [Color(0.03, 0.03, 0.035), Color(0.04, 0.04, 0.045), Color(0.05, 0.05, 0.06), 0.0, Color(), Color(), 1.0, 0.0, 0.9, 0.2],
+	"Dragon Gold": [Color(1.0, 0.75, 0.3), Color(0.95, 0.7, 0.25), Color(0.08, 0.07, 0.06), 0.0, Color(), Color(), 1.0, 0.0, 1.0, 0.22],
+}
+
+var camo: String = "Factory"
+
+
+func apply_camo(camo_name: String) -> void:
+	if not CAMOS.has(camo_name):
+		camo_name = "Factory"
+	camo = camo_name
+	var c: Array = CAMOS[camo_name]
+	var targets := {"metal": c[0], "polymer": c[1], "tan": c[2]}
+	for key: String in targets.keys():
+		var mat: ShaderMaterial = m[key]
+		var base: Color = targets[key]
+		PortWorld.set_param_all(mat, "base_color", base)
+		PortWorld.set_param_all(mat, "base_color_b", base.darkened(0.1))
+		var amount: float = c[3] if key != "metal" or camo_name == "Arctic" else float(c[3]) * 0.4
+		PortWorld.set_param_all(mat, "camo_amount", amount)
+		PortWorld.set_param_all(mat, "camo_a", c[4])
+		PortWorld.set_param_all(mat, "camo_b", c[5])
+		PortWorld.set_param_all(mat, "camo_scale", c[6])
+		PortWorld.set_param_all(mat, "camo_digital", c[7])
+		if key == "metal" or camo_name in ["Dragon Gold", "Obsidian"]:
+			PortWorld.set_param_all(mat, "metallic_base", c[8])
+			PortWorld.set_param_all(mat, "roughness_base", c[9])
+
+
+# ------------------------------------------------------------------------------
 # Primitive helpers
 # ------------------------------------------------------------------------------
 

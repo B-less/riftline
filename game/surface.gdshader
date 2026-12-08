@@ -36,6 +36,12 @@ uniform float ground_level = 0.0;
 uniform vec3 fallback_box_size = vec3(0.0);
 // Viewmodel parts sample noise in object space so details stay glued to the gun.
 uniform bool local_space = false;
+// Weapon camo (skins): two-colour pattern blended over the base colour.
+uniform float camo_amount : hint_range(0.0, 1.0) = 0.0;
+uniform vec3 camo_a : source_color = vec3(0.2, 0.25, 0.15);
+uniform vec3 camo_b : source_color = vec3(0.4, 0.35, 0.2);
+uniform float camo_scale = 1.0;
+uniform float camo_digital = 0.0;
 uniform float local_scale = 6.0;
 
 // Boxes are a shared 1 m cube scaled per object; the size comes from the model matrix.
@@ -106,6 +112,17 @@ void fragment() {
 
 	vec3 col = mix(base_color, base_color_b, smoothstep(0.35, 0.65, macro)) * COLOR.rgb;
 	col *= mix(0.86, 1.08, fine);
+	if (camo_amount > 0.0) {
+		vec3 cp = p * camo_scale;
+		if (camo_digital > 0.5) {
+			cp = floor(cp * 6.0) / 6.0;
+		}
+		float ca = tri_tex(noise_macro, cp, tw, 0.9);
+		float cb = tri_tex(noise_fine, cp + vec3(3.7, 1.1, 5.3), tw, 0.35);
+		vec3 cc = mix(col, camo_a, smoothstep(0.47, 0.5, ca));
+		cc = mix(cc, camo_b, smoothstep(0.55, 0.58, cb));
+		col = mix(col, cc, camo_amount);
+	}
 	float rough = roughness_base + (mid - 0.5) * 0.18;
 	float metal = metallic_base;
 	vec3 nb = n;
