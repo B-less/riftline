@@ -3,8 +3,8 @@ extends CanvasLayer
 ## 3D in the middle, mode cards and a big START button. The port slowly orbits
 ## behind it.
 
-signal practice_requested(difficulty: int, bots: int, ffa: bool)
-signal host_requested
+signal practice_requested(difficulty: int, bots: int, ffa: bool, map: String)
+signal host_requested(map: String)
 signal br_requested(difficulty: int, team_size: int)
 signal host_br_requested(team_size: int)
 signal join_requested(ip: String)
@@ -46,6 +46,9 @@ var _difficulty: int = 1
 var _bots_idx: int = 1
 var _team_idx: int = 2
 var _lan_mode: String = "dm"
+var _map: String = "port"
+var _map_row: Control
+var _lan_map_row: Control
 var _bots_row: Control
 var _team_row: Control
 var _lan_team_row: Control
@@ -292,6 +295,10 @@ func _build_play_page(root: Control) -> void:
 		_mode_cards[id] = card
 	v.add_child(UI.title("BOT DIFFICULTY", 15))
 	v.add_child(_segments(["EASY", "NORMAL", "HARD"], _difficulty, func(i: int) -> void: _difficulty = i))
+	_map_row = VBoxContainer.new()
+	_map_row.add_child(UI.title("MAP", 15))
+	_map_row.add_child(_segments(["PORT DISTRICT", "RIFTLINE ISLAND"], 0, func(i: int) -> void: _map = "port" if i == 0 else "island"))
+	v.add_child(_map_row)
 	_bots_row = VBoxContainer.new()
 	_bots_row.add_child(UI.title("BOTS", 15))
 	_bots_row.add_child(_segments(["2", "4", "6", "8"], _bots_idx, func(i: int) -> void: _bots_idx = i))
@@ -315,15 +322,16 @@ func _select_mode(id: String) -> void:
 	for k: String in _mode_cards.keys():
 		(_mode_cards[k] as Button).button_pressed = k == id
 	_bots_row.visible = id != "br"
+	_map_row.visible = id != "br"
 	_team_row.visible = id == "br"
 
 
 func _on_start() -> void:
 	match _mode:
 		"practice":
-			practice_requested.emit(_difficulty, [2, 4, 6, 8][_bots_idx], false)
+			practice_requested.emit(_difficulty, [2, 4, 6, 8][_bots_idx], false, _map)
 		"ffa":
-			practice_requested.emit(_difficulty, [3, 5, 7, 9][_bots_idx], true)
+			practice_requested.emit(_difficulty, [3, 5, 7, 9][_bots_idx], true, _map)
 		"br":
 			br_requested.emit(_difficulty, [1, 2, 4][_team_idx])
 
@@ -406,7 +414,12 @@ func _build_lan_page(root: Control) -> void:
 	v.add_child(_segments(["DEATHMATCH", "BATTLE ROYALE"], 0, func(i: int) -> void:
 		_lan_mode = "dm" if i == 0 else "br"
 		_lan_team_row.visible = _lan_mode == "br"
+		_lan_map_row.visible = _lan_mode == "dm"
 	))
+	_lan_map_row = VBoxContainer.new()
+	_lan_map_row.add_child(UI.title("MAP", 15))
+	_lan_map_row.add_child(_segments(["PORT DISTRICT", "RIFTLINE ISLAND"], 0, func(i: int) -> void: _map = "port" if i == 0 else "island"))
+	v.add_child(_lan_map_row)
 	_lan_team_row = VBoxContainer.new()
 	_lan_team_row.add_child(UI.title("TEAMS", 15))
 	_lan_team_row.add_child(_segments(["SOLO", "DUO", "SQUAD"], _team_idx, func(i: int) -> void: _team_idx = i))
@@ -418,7 +431,7 @@ func _build_lan_page(root: Control) -> void:
 		if _lan_mode == "br":
 			host_br_requested.emit([1, 2, 4][_team_idx])
 		else:
-			host_requested.emit()
+			host_requested.emit(_map)
 	)
 	v.add_child(host)
 	var sep := HSeparator.new()

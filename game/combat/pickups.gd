@@ -22,7 +22,7 @@ var sfx: Node
 
 var items: Array[Dictionary] = []    # {node, kind, id, ammo, reserve, life, home, respawn}
 var focus: Dictionary = {}           # gun the PICK UP button would take
-var _placed := false
+var _placed_maps := {}
 var _scan_t := 0.0
 var _ring_mat: StandardMaterial3D
 var _crate_mat: StandardMaterial3D
@@ -44,9 +44,12 @@ func _ready() -> void:
 
 ## Called once the map exists: puts guns and ammo crates around the port.
 func place_world_items(spawn_points: Array[Vector3]) -> void:
-	if _placed:
+	if spawn_points.is_empty():
 		return
-	_placed = true
+	var key := str(spawn_points[0].snapped(Vector3.ONE))
+	if _placed_maps.has(key):
+		return
+	_placed_maps[key] = true
 	var offsets := [Vector3(3, 0, 2), Vector3(-3, 0, 3), Vector3(2.5, 0, -3), Vector3(-2, 0, -3)]
 	var gi := 0
 	for i in spawn_points.size():

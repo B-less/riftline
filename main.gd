@@ -122,10 +122,10 @@ func _setup_menu() -> void:
 		game.set_outfit(o)
 		weapons.set_camo(c)
 	)
-	menu.practice_requested.connect(func(d: int, n: int, ffa: bool) -> void:
+	menu.practice_requested.connect(func(d: int, n: int, ffa: bool, map: String) -> void:
 		game.local_name = menu.player_name()
 		_enter_game()
-		game.start_practice(d, n, ffa)
+		game.start_practice(d, n, ffa, map)
 		if ffa:
 			touch_hud.toast("FREE-FOR-ALL  •  First to %d kills wins" % MatchScript.KILL_LIMIT, 4.0)
 	)
@@ -143,9 +143,9 @@ func _setup_menu() -> void:
 		_enter_game()
 		touch_hud.toast("HOSTING BATTLE ROYALE  •  Friends join: %s" % game.host_ip, 8.0)
 	)
-	menu.host_requested.connect(func() -> void:
+	menu.host_requested.connect(func(map: String) -> void:
 		game.local_name = menu.player_name()
-		var err := game.host_game()
+		var err: String = game.host_game(map)
 		if err != "":
 			menu.set_status(err)
 			return
@@ -203,6 +203,9 @@ func _autostart() -> void:
 		elif a == "--ffa":
 			_enter_game()
 			game.start_practice(1, 7, true)
+		elif a == "--island":
+			_enter_game()
+			game.start_practice(1, 5, true, "island")
 		elif a.begins_with("--br="):
 			_enter_game()
 			game.start_br(1, int(a.substr(5)))

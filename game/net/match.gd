@@ -50,6 +50,7 @@ var _armor_srv: Dictionary = {}
 var _loot_n: int = 0
 var _port_spawns: Array[Vector3] = []
 var _br_seed: int = 0
+var map_id: String = "port"     # deathmatch map: "port" or "island"
 var _br_names: Dictionary = {}
 # Waiting lobby before every match
 const LOBBY_BOTS := 8.0
@@ -223,8 +224,9 @@ func is_local_alive() -> bool:
 # STARTING / LEAVING
 # ==============================================================================
 
-func start_practice(difficulty_idx: int, bot_count: int, p_ffa: bool = false) -> void:
+func start_practice(difficulty_idx: int, bot_count: int, p_ffa: bool = false, p_map: String = "port") -> void:
 	leave(false)
+	_apply_map(p_map)
 	mode = Mode.PRACTICE
 	ffa = p_ffa
 	kills = 0
@@ -271,6 +273,37 @@ func _spawn_bot(i: int, difficulty_idx: int, team: int) -> Node3D:
 # ==============================================================================
 # BATTLE ROYALE
 # ==============================================================================
+
+## Switches deathmatch spawns between the port and Riftline Island.
+func _apply_map(id: String) -> void:
+	if _port_spawns.is_empty():
+		_port_spawns = spawn_points.duplicate()
+	map_id = id
+	if id == "island":
+		var mp := _ensure_br_map()
+		var centre: Vector3 = BRMap.ORIGIN + Vector3(-45, 0, -40)
+		var pts: Array[Vector3] = []
+		for p: Vector3 in mp.get("drop_spots"):
+			if p.distance_to(centre) < 78.0:
+				pts.append(p)
+		for p: Vector3 in mp.get("loot_spots"):
+			if p.distance_to(centre) < 70.0 and p.y < 0.5 and pts.size() < 24:
+				pts.append(Vector3(p.x, 0.1, p.z))
+		spawn_points.assign(pts)
+	else:
+		spawn_points.assign(_port_spawns)
+
+
+func map_centre() -> Vector3:
+	if br != null or map_id == "island":
+		return BRMap.ORIGIN + (Vector3(-45, 0, -40) if br == null else Vector3.ZERO)
+	return Vector3.ZERO
+
+
+@rpc("authority", "call_remote", "reliable")
+func _net_map(id: String) -> void:
+	_apply_map(id)
+
 
 func _ensure_br_map() -> Node3D:
 	var mp := world.get_node_or_null("BRMap") as Node3D
@@ -499,8 +532,9 @@ func host_br(team_size: int) -> String:
 	return err
 
 
-func host_game() -> String:
+func host_game(p_map: String = "port") -> String:
 	leave(false)
+	_apply_map(p_map)
 	var peer := ENetMultiplayerPeer.new()
 	var err := peer.create_server(PORT, MAX_PLAYERS - 1)
 	if err != OK:
@@ -559,12 +593,12 @@ func leave(to_menu: bool = true) -> void:
 		br.queue_free()
 		br = null
 		mode_label = ""
-		spawn_points.assign(_port_spawns)
 		player.set("fall_cap", 0.0)
 		player.camera.current = true
 		weapons.call("reset_loadout", local_gun)
 		armor = 0
 		meds = 0
+	_apply_map("port")
 	lan_br_size = 0
 	_peer_team.clear()
 	_dead_peers.clear()
@@ -616,9 +650,8 @@ func _spawn_local(pos: Vector3) -> void:
 	player.global_position = pos
 	player.velocity = Vector3.ZERO
 	# Face the centre of the map.
-	var to_c: Vector3 = -pos
+	var to_c: Vector3 = map_centre() - pos
 	if br != null:
-		to_c = BRMap.ORIGIN - pos
 		player.set("fall_cap", 7.0)
 	player.set("_yaw_deg", rad_to_deg(atan2(-to_c.x, -to_c.z)))
 	player.set("_pitch_deg", 0.0)
@@ -1015,6 +1048,8 @@ func _net_hello(player_name: String, outfit_name: String = "Urban", gun: String 
 		clean = "Player%d" % (id % 1000)
 	roster[id] = {"name": clean, "kills": 0, "deaths": 0, "outfit": outfit_name, "gun": gun}
 	_hp[id] = 100
+	if map_id != "port":
+		_net_map.rpc_id(id, map_id)
 	_net_roster.rpc(roster)
 	_net_notice.rpc("%s joined" % clean)
 	if in_lobby:

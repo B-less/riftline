@@ -26,6 +26,11 @@ var _colliders: Dictionary = {}      # "cx,cz|tag" -> StaticBody3D
 var _rng := RandomNumberGenerator.new()
 var _trees: Array[Transform3D] = []
 var _nav_region: NavigationRegion3D
+var _batch_glass := true
+var _tufts: Array[Transform3D] = []
+var _bushes: Array[Transform3D] = []
+var _broad: Array[Transform3D] = []
+var _barrels: Array[Transform3D] = []
 
 
 func build() -> void:
@@ -106,14 +111,100 @@ func _make_materials() -> void:
 	_m["hay"] = world.call("_surface", 4, {
 		"base_color": Color(0.75, 0.62, 0.3), "base_color_b": Color(0.66, 0.53, 0.24),
 	})
+	_m["road"] = world.call("_surface", 1, {
+		"base_color": Color(0.27, 0.27, 0.28), "base_color_b": Color(0.22, 0.22, 0.23),
+		"roughness_base": 0.92, "bump_strength": 0.3, "puddle_amount": 0.12, "paint_lines": 0.0, "tex_scale": 0.45,
+	})
+	_m["gravel"] = world.call("_surface", 0, {
+		"base_color": Color(0.5, 0.47, 0.42), "base_color_b": Color(0.42, 0.39, 0.35),
+		"roughness_base": 0.97, "bump_strength": 1.1, "dirt_amount": 0.2, "tex_scale": 1.4,
+	})
+	var paint := StandardMaterial3D.new()
+	paint.albedo_color = Color(0.85, 0.78, 0.5)
+	paint.roughness = 0.7
+	_m["paint"] = paint
+	var win := StandardMaterial3D.new()
+	win.albedo_color = Color(0.08, 0.12, 0.16)
+	win.metallic = 0.7
+	win.roughness = 0.06
+	_m["window"] = win
+	_m["frame"] = world.call("_surface", 4, {
+		"base_color": Color(0.85, 0.83, 0.78), "base_color_b": Color(0.78, 0.76, 0.7), "dirt_amount": 0.3,
+	})
+	_m["furniture"] = world.call("_surface", 4, {
+		"base_color": Color(0.42, 0.28, 0.17), "base_color_b": Color(0.36, 0.23, 0.14),
+	})
+	var fabric := StandardMaterial3D.new()
+	fabric.albedo_color = Color(0.32, 0.36, 0.42)
+	fabric.roughness = 0.95
+	_m["fabric"] = fabric
+	var rubber := StandardMaterial3D.new()
+	rubber.albedo_color = Color(0.05, 0.05, 0.055)
+	rubber.roughness = 0.85
+	_m["rubber"] = rubber
+	var carpaint := StandardMaterial3D.new()
+	carpaint.albedo_color = Color(0.55, 0.12, 0.1)
+	carpaint.metallic = 0.5
+	carpaint.roughness = 0.3
+	_m["car_red"] = carpaint
+	var carpaint2 := carpaint.duplicate() as StandardMaterial3D
+	carpaint2.albedo_color = Color(0.75, 0.76, 0.78)
+	_m["car_white"] = carpaint2
+	var carpaint3 := carpaint.duplicate() as StandardMaterial3D
+	carpaint3.albedo_color = Color(0.12, 0.2, 0.32)
+	_m["car_blue"] = carpaint3
+	var lampm := StandardMaterial3D.new()
+	lampm.albedo_color = Color(1.0, 0.92, 0.75)
+	lampm.emission_enabled = true
+	lampm.emission = Color(1.0, 0.85, 0.6)
+	lampm.emission_energy_multiplier = 1.5
+	_m["lamp"] = lampm
 	var bark := StandardMaterial3D.new()
 	bark.albedo_color = Color(0.3, 0.22, 0.15)
 	bark.roughness = 0.95
 	_m["bark"] = bark
-	var leaves := StandardMaterial3D.new()
-	leaves.albedo_color = Color(0.17, 0.3, 0.14)
-	leaves.roughness = 0.9
-	_m["leaves"] = leaves
+	_m["leaves"] = _foliage(Color(0.14, 0.27, 0.12), Color(0.24, 0.36, 0.15), 0.25)
+	_m["leaves_broad"] = _foliage(Color(0.2, 0.33, 0.12), Color(0.36, 0.42, 0.14), 0.35)
+	_m["grass_tuft"] = _foliage(Color(0.3, 0.42, 0.16), Color(0.52, 0.5, 0.24), 1.0)
+	(_m["grass_tuft"] as ShaderMaterial).set_shader_parameter("up_normal", true)
+
+
+## Leaves / grass: colour variation per instance and a gentle wind sway.
+func _foliage(a: Color, b: Color, sway: float) -> ShaderMaterial:
+	var sh := Shader.new()
+	sh.code = """
+shader_type spatial;
+render_mode cull_disabled;
+uniform vec3 col_a : source_color;
+uniform vec3 col_b : source_color;
+uniform float sway = 0.3;
+uniform bool up_normal = false;
+varying float v_mix;
+varying float v_h;
+void vertex() {
+	vec3 wp = (MODEL_MATRIX * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+	v_mix = fract(sin(dot(wp.xz, vec2(12.9898, 78.233))) * 43758.5453);
+	v_h = clamp(VERTEX.y, 0.0, 1.0);
+	float w = sin(TIME * 1.6 + wp.x * 0.3 + wp.z * 0.2) * sway * max(VERTEX.y, 0.0) * 0.06;
+	VERTEX.x += w;
+	VERTEX.z += w * 0.6;
+}
+void fragment() {
+	vec3 c = mix(col_a, col_b, v_mix);
+	ALBEDO = c * mix(0.75, 1.05, v_h);
+	if (up_normal) {
+		NORMAL = normalize((VIEW_MATRIX * vec4(0.0, 1.0, 0.0, 0.0)).xyz);
+	}
+	ROUGHNESS = 0.9;
+	SPECULAR = 0.2;
+}
+"""
+	var m := ShaderMaterial.new()
+	m.shader = sh
+	m.set_shader_parameter("col_a", a)
+	m.set_shader_parameter("col_b", b)
+	m.set_shader_parameter("sway", sway)
+	return m
 
 
 func _tag(mat_key: String) -> String:
@@ -184,6 +275,19 @@ func wall(pos: Vector3, length: float, yaw: float, mat_key: String, openings: Ar
 		if c - a > 0.02:
 			var mid := (a + c) * 0.5
 			box(pos + b * Vector3(mid, height * 0.5, 0), Vector3(c - a, height, WALL_T), mat_key, true, yaw)
+	# frames and glass
+	for o: Array in sorted:
+		var fx: float = o[0]
+		var fw: float = o[1]
+		var flo: float = o[2]
+		var fhi: float = o[3]
+		var fh := fhi - flo
+		for s in [-1.0, 1.0]:
+			box(pos + b * Vector3(fx + s * (fw * 0.5 - 0.04), flo + fh * 0.5, 0), Vector3(0.08, fh, WALL_T + 0.06), "frame", false, yaw)
+		box(pos + b * Vector3(fx, fhi - 0.04, 0), Vector3(fw, 0.08, WALL_T + 0.06), "frame", false, yaw)
+		if flo > 0.3 and fh < 2.0 and _batch_glass:
+			box(pos + b * Vector3(fx, flo + fh * 0.5, 0), Vector3(fw - 0.1, fh - 0.1, 0.03), "window", false, yaw)
+			box(pos + b * Vector3(fx, flo + fh * 0.5, 0), Vector3(0.05, fh - 0.1, 0.06), "frame", false, yaw)
 	# below / above each opening
 	for o: Array in sorted:
 		var cx: float = o[0]
@@ -229,7 +333,21 @@ func _road(a: Vector2, c: Vector2, width: float = 7.0) -> void:
 	var d := c - a
 	var mid := (a + c) * 0.5
 	var yaw := rad_to_deg(atan2(d.x, d.y))
-	box(Vector3(mid.x, 0.02, mid.y), Vector3(width, 0.05, d.length() + width), "asphalt", false, yaw)
+	box(Vector3(mid.x, 0.02, mid.y), Vector3(width, 0.05, d.length() + width), "road", false, yaw)
+	box(Vector3(mid.x, 0.01, mid.y), Vector3(width + 2.4, 0.04, d.length() + width), "gravel", false, yaw)
+	var dir := d.normalized()
+	var n := int(d.length() / 6.0)
+	for i in n:
+		var p := a + dir * (3.0 + i * 6.0)
+		box(Vector3(p.x, 0.05, p.y), Vector3(0.14, 0.01, 2.6), "paint", false, yaw)
+	# Street lamps and power poles along the road
+	var side := Vector2(dir.y, -dir.x)
+	var m := int(d.length() / 28.0)
+	for i in m:
+		var p := a + dir * (14.0 + i * 28.0) + side * (width * 0.5 + 1.6)
+		_lamp(Vector3(p.x, 0, p.y), yaw)
+		var q := a + dir * (14.0 + i * 28.0) - side * (width * 0.5 + 2.4)
+		_pole(Vector3(q.x, 0, q.y), yaw)
 
 
 func _roads() -> void:
@@ -283,6 +401,18 @@ func house(c: Vector3, w: float, d: float, yaw: float, floors: int, wall_mat: St
 		var run := 4.4
 		var ang := rad_to_deg(atan2(WALL_H, run))
 		box(c + b * Vector3(-w * 0.5 + hole_w * 0.5 + 0.15, WALL_H * 0.5, -d * 0.5 + 2.2), Vector3(hole_w, 0.2, sqrt(run * run + WALL_H * WALL_H)), "wood", true, yaw, Vector3(-ang, 0, 0))
+	# Furniture for cover and a lived-in look.
+	for f in floors:
+		var y := f * WALL_H + 0.16
+		var tp := c + b * Vector3(w * 0.15, y + 0.38, d * 0.05)
+		box(tp, Vector3(1.4, 0.06, 0.9), "furniture", true, yaw)
+		box(tp + Vector3(0, -0.2, 0), Vector3(1.2, 0.34, 0.7), "furniture", false, yaw)
+		box(c + b * Vector3(w * 0.5 - 0.5, y + 0.9, -d * 0.25), Vector3(0.6, 1.8, 1.6), "furniture", true, yaw)
+		if f == floors - 1:
+			box(c + b * Vector3(-w * 0.25, y + 0.25, d * 0.32), Vector3(1.9, 0.5, 1.3), "fabric", true, yaw)
+		else:
+			box(c + b * Vector3(-w * 0.28, y + 0.42, d * 0.3), Vector3(2.0, 0.85, 0.8), "fabric", true, yaw)
+	box(c + b * Vector3(w * 0.3, h + 1.6, -d * 0.2), Vector3(0.7, 2.6, 0.7), "brick", false, yaw)
 	# Roof: gable look, flat walkable collider under it.
 	box(c + Vector3(0, h + 0.1, 0), Vector3(w + 0.3, 0.2, d + 0.3), "concrete", true, yaw)
 	var slope := 22.0
@@ -305,6 +435,10 @@ func _town(o: Vector3) -> void:
 			if gx == 1 and gz == 1:
 				# Town square with a fountain-like plinth
 				box(p + Vector3(0, 0.02, 0), Vector3(14, 0.05, 14), "concrete", false)
+				for i in 4:
+					var bp := p + Vector3(-4.5 + i * 3.0, 0.25, 5.5)
+					box(bp, Vector3(1.6, 0.08, 0.45), "furniture", false)
+					box(bp + Vector3(0, -0.13, 0), Vector3(0.12, 0.25, 0.4), "steel", false)
 				box(p + Vector3(0, 0.45, 0), Vector3(3, 0.9, 3), "concrete")
 				loot_spots.append(to_world(p + Vector3(2.5, 0.2, 2.5)))
 				continue
@@ -353,6 +487,10 @@ func _farm(o: Vector3) -> void:
 		box(o + Vector3(-28 + i * 6, 0.6, 24), Vector3(5.6, 0.12, 0.12), "wood", false)
 		box(o + Vector3(-28 + i * 6, 1.0, 24), Vector3(5.6, 0.12, 0.12), "wood", false)
 		box(o + Vector3(-31 + i * 6, 0.65, 24), Vector3(0.18, 1.3, 0.18), "wood")
+	for r in 8:
+		box(o + Vector3(-30 + r * 2.2, 0.15, -30), Vector3(1.2, 0.3, 24), "dirt", false)
+		for k in 12:
+			_bushes.append(Transform3D(Basis.IDENTITY.scaled(Vector3(0.55, 0.5, 0.55)), o + Vector3(-30 + r * 2.2, 0.35, -41 + k * 2.0)))
 	drop_spots.append(to_world(o + Vector3(0, 0, 18)))
 
 
@@ -426,6 +564,12 @@ func _depot(o: Vector3) -> void:
 		if _rng.randf() < 0.4:
 			box(p + Vector3(0, 2.59, 0), Vector3(2.44, 2.59, 6.06), "c1", true, yaw + 90.0)
 		loot_spots.append(to_world(p + Vector3(2.0, -1.1, 0)))
+	for i in 6:
+		var bp := o + Vector3(_rng.randf_range(-30, 30), 0, _rng.randf_range(-25, 5))
+		for k in 3:
+			_barrels.append(Transform3D(Basis.IDENTITY, bp + Vector3(k * 0.65, 0.45, (k % 2) * 0.55)))
+		box(bp + Vector3(-1.4, 0.07, 0), Vector3(1.2, 0.14, 1.0), "wood", false)
+		box(bp + Vector3(-1.4, 0.55, 0), Vector3(1.1, 0.8, 0.9), "wood", true)
 	drop_spots.append(to_world(o + Vector3(0, 0, 0)))
 
 
@@ -498,13 +642,17 @@ func _cars(p: Vector3, n: int) -> void:
 	for i in n:
 		var cp := p + Vector3(-8 + i * 7.5 + _rng.randf_range(-1, 1), 0, _rng.randf_range(-1.5, 1.5))
 		var yaw := _rng.randf_range(-20, 20) + (90.0 if _rng.randf() < 0.5 else 0.0)
-		var col := "steel" if i % 2 == 0 else "c0"
-		box(cp + Vector3(0, 0.75, 0), Vector3(1.9, 0.9, 4.3), col, true, yaw)
+		var col: String = ["car_red", "car_white", "car_blue"][(i + int(p.x)) % 3]
 		var b := Basis.from_euler(Vector3(0, deg_to_rad(yaw), 0))
-		box(cp + b * Vector3(0, 1.45, -0.2), Vector3(1.7, 0.6, 2.2), "glass" if _m.has("glass") else col, false, yaw)
-		for sx in [-0.85, 0.85]:
+		box(cp + Vector3(0, 0.72, 0), Vector3(1.85, 0.72, 4.3), col, true, yaw)
+		box(cp + b * Vector3(0, 1.32, -0.25), Vector3(1.6, 0.52, 2.2), col, false, yaw)
+		box(cp + b * Vector3(0, 1.34, -0.25), Vector3(1.64, 0.4, 2.0), "window", false, yaw)
+		box(cp + b * Vector3(0, 0.5, 2.17), Vector3(1.9, 0.22, 0.12), "rubber", false, yaw)
+		box(cp + b * Vector3(0, 0.5, -2.17), Vector3(1.9, 0.22, 0.12), "rubber", false, yaw)
+		box(cp + b * Vector3(0, 0.82, 2.16), Vector3(1.4, 0.12, 0.04), "lamp", false, yaw)
+		for sx in [-0.88, 0.88]:
 			for sz in [-1.35, 1.35]:
-				box(cp + b * Vector3(sx, 0.35, sz), Vector3(0.3, 0.7, 0.7), "steel", false, yaw)
+				box(cp + b * Vector3(sx, 0.34, sz), Vector3(0.24, 0.68, 0.68), "rubber", false, yaw)
 
 
 # ------------------------------------------------------------------------------
@@ -543,7 +691,13 @@ func _forests() -> void:
 
 
 func _tree(p: Vector3, s: float) -> void:
-	_trees.append(Transform3D(Basis.from_euler(Vector3(0, _rng.randf() * TAU, 0)).scaled(Vector3(s, s, s)), p))
+	var xf := Transform3D(Basis.from_euler(Vector3(0, _rng.randf() * TAU, 0)).scaled(Vector3(s, s, s)), p)
+	if _rng.randf() < 0.35:
+		_broad.append(xf)
+	else:
+		_trees.append(xf)
+	for k in 2:
+		_bushes.append(Transform3D(Basis.IDENTITY.scaled(Vector3.ONE * _rng.randf_range(0.6, 1.1)), p + Vector3(_rng.randf_range(-3, 3), 0.3, _rng.randf_range(-3, 3))))
 	var body := StaticBody3D.new()
 	body.set_meta("surface", "wood")
 	body.position = p + Vector3(0, 2.0 * s, 0)
@@ -557,6 +711,64 @@ func _tree(p: Vector3, s: float) -> void:
 
 
 func _build_trees() -> void:
+	# Grass tufts all over the open ground (hidden on Low graphics).
+	for i in 1300:
+		var cp := Vector3(_rng.randf_range(-175, 175), 0, _rng.randf_range(-175, 175))
+		if not _clear_of_pois(cp, 1.0):
+			continue
+		for k in 6:
+			var p := cp + Vector3(_rng.randf_range(-1.2, 1.2), 0, _rng.randf_range(-1.2, 1.2))
+			_tufts.append(Transform3D(Basis.from_euler(Vector3(0, _rng.randf() * TAU, 0)).scaled(Vector3.ONE * _rng.randf_range(0.8, 1.6)), p))
+	if not _tufts.is_empty():
+		var tuft := _tuft_mesh()
+		var mm := _multimesh_from(tuft, _tufts, Transform3D.IDENTITY, _m["grass_tuft"])
+		mm.add_to_group("far_detail")
+		mm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	if not _bushes.is_empty():
+		var bush := SphereMesh.new()
+		bush.radius = 0.8
+		bush.height = 1.1
+		bush.radial_segments = 8
+		bush.rings = 4
+		_multimesh_from(bush, _bushes, Transform3D.IDENTITY, _m["leaves_broad"])
+	if not _broad.is_empty():
+		var trunk2 := CylinderMesh.new()
+		trunk2.top_radius = 0.2
+		trunk2.bottom_radius = 0.32
+		trunk2.height = 4.0
+		trunk2.radial_segments = 6
+		trunk2.rings = 1
+		var ball := SphereMesh.new()
+		ball.radius = 2.2
+		ball.height = 3.6
+		ball.radial_segments = 10
+		ball.rings = 5
+		_multimesh_from(trunk2, _broad, Transform3D(Basis.IDENTITY, Vector3(0, 2.0, 0)), _m["bark"])
+		_multimesh_from(ball, _broad, Transform3D(Basis.IDENTITY, Vector3(0, 4.8, 0)), _m["leaves_broad"])
+		_multimesh_from(ball, _broad, Transform3D(Basis.IDENTITY.scaled(Vector3(0.7, 0.7, 0.7)), Vector3(1.1, 5.9, 0.6)), _m["leaves_broad"])
+	if not _barrels.is_empty():
+		var bar := CylinderMesh.new()
+		bar.top_radius = 0.3
+		bar.bottom_radius = 0.3
+		bar.height = 0.9
+		bar.radial_segments = 12
+		bar.rings = 1
+		var bm := StandardMaterial3D.new()
+		bm.albedo_color = Color(0.2, 0.32, 0.5)
+		bm.roughness = 0.5
+		bm.metallic = 0.4
+		_multimesh_from(bar, _barrels, Transform3D.IDENTITY, bm)
+		for t in _barrels:
+			var body := StaticBody3D.new()
+			body.set_meta("surface", "metal")
+			body.position = t.origin
+			add_child(body)
+			var col := CollisionShape3D.new()
+			var cs := CylinderShape3D.new()
+			cs.radius = 0.3
+			cs.height = 0.9
+			col.shape = cs
+			body.add_child(col)
 	if _trees.is_empty():
 		return
 	var trunk := CylinderMesh.new()
@@ -574,6 +786,48 @@ func _build_trees() -> void:
 	_multimesh(trunk, Transform3D(Basis.IDENTITY, Vector3(0, 2.5, 0)), _m["bark"])
 	_multimesh(crown, Transform3D(Basis.IDENTITY, Vector3(0, 4.5, 0)), _m["leaves"])
 	_multimesh(crown, Transform3D(Basis.IDENTITY.scaled(Vector3(0.75, 0.8, 0.75)), Vector3(0, 6.8, 0)), _m["leaves"])
+
+
+func _tuft_mesh() -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for k in 4:
+		var a := float(k) * PI / 4.0 + 0.3
+		var dir := Vector3(cos(a), 0, sin(a))
+		var side := Vector3(-dir.z, 0, dir.x) * 0.06
+		var lean := dir * 0.12
+		st.set_normal(Vector3.UP)
+		st.add_vertex(-side)
+		st.add_vertex(side)
+		st.add_vertex(lean + Vector3(0, 0.45 + 0.1 * float(k % 2), 0))
+	st.generate_normals()
+	return st.commit()
+
+
+func _multimesh_from(mesh: Mesh, xforms: Array[Transform3D], local: Transform3D, mat: Material) -> MultiMeshInstance3D:
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.mesh = mesh
+	mm.instance_count = xforms.size()
+	for i in xforms.size():
+		mm.set_instance_transform(i, xforms[i] * local)
+	var mmi := MultiMeshInstance3D.new()
+	mmi.multimesh = mm
+	mmi.material_override = mat
+	add_child(mmi)
+	return mmi
+
+
+func _lamp(p: Vector3, yaw: float) -> void:
+	box(p + Vector3(0, 3.0, 0), Vector3(0.14, 6.0, 0.14), "steel", true)
+	var b := Basis.from_euler(Vector3(0, deg_to_rad(yaw + 90.0), 0))
+	box(p + b * Vector3(0, 5.95, 0.7), Vector3(0.1, 0.1, 1.4), "steel", false, yaw + 90.0)
+	box(p + b * Vector3(0, 5.85, 1.35), Vector3(0.35, 0.12, 0.6), "lamp", false, yaw + 90.0)
+
+
+func _pole(p: Vector3, yaw: float) -> void:
+	box(p + Vector3(0, 4.5, 0), Vector3(0.24, 9.0, 0.24), "wood", true)
+	box(p + Vector3(0, 8.4, 0), Vector3(1.8, 0.14, 0.14), "wood", false, yaw + 90.0)
 
 
 func _multimesh(mesh: Mesh, local: Transform3D, mat: Material) -> void:
@@ -604,11 +858,14 @@ func _sea() -> void:
 	pm.size = Vector2(1400, 1400)
 	sea.mesh = pm
 	sea.position = Vector3(0, -0.6, 0)
-	var mat := StandardMaterial3D.new()
-	mat.albedo_color = Color(0.12, 0.25, 0.3)
-	mat.roughness = 0.15
-	mat.metallic = 0.3
-	sea.material_override = mat
+	pm.subdivide_width = 64
+	pm.subdivide_depth = 64
+	var wm := ShaderMaterial.new()
+	wm.shader = load("res://game/water.gdshader")
+	wm.set_shader_parameter("noise_normal", world.get("_tex_normal"))
+	wm.set_shader_parameter("noise_macro", world.get("_tex_macro"))
+	wm.set_shader_parameter("shallow_color", Color(0.07, 0.2, 0.22))
+	sea.material_override = wm
 	add_child(sea)
 	# Beach strip around the island
 	for s in [-1.0, 1.0]:
