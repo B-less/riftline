@@ -84,6 +84,8 @@ func _ready() -> void:
 	_build_loadout_page(root)
 	_build_evo_page(root)
 	_build_lan_page(root)
+	for pg: Control in _pages.values():
+		_touch_scrollable((pg.get_child(0) as Node).get_child(0))
 	_status = Label.new()
 	_status.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
 	_status.offset_left = 26.0
@@ -235,6 +237,7 @@ func _page(root: Control, id: String) -> VBoxContainer:
 	root.add_child(panel)
 	var scroll := ScrollContainer.new()
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.scroll_deadzone = 12
 	panel.add_child(scroll)
 	var v := VBoxContainer.new()
 	v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -398,6 +401,17 @@ func _build_loadout_page(root: Control) -> void:
 		))
 
 
+## Lets a finger drag scroll the page even when it starts on a card, bar or
+## button (those swallow the drag by default). Taps still press buttons.
+func _touch_scrollable(n: Node) -> void:
+	if n is Control:
+		var c := n as Control
+		if c.mouse_filter == Control.MOUSE_FILTER_STOP:
+			c.mouse_filter = Control.MOUSE_FILTER_PASS
+	for ch in n.get_children():
+		_touch_scrollable(ch)
+
+
 func _set_primary(gid: String) -> void:
 	primary = gid
 	if _primary_btns.has(gid):
@@ -453,6 +467,7 @@ func _refresh_evo_page() -> void:
 		c.queue_free()
 	for gid: String in Evo.THEMES.keys():
 		_evo_list.add_child(_evo_card(gid))
+	_touch_scrollable(_evo_list)
 
 
 func _evo_card(gid: String) -> Control:

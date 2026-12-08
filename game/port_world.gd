@@ -8,6 +8,7 @@ const SURFACE_SHADER := preload("res://game/surface.gdshader")
 const WATER_SHADER := preload("res://game/water.gdshader")
 const FENCE_SHADER := preload("res://game/fence.gdshader")
 const SETTINGS_PATH := "user://graphics.cfg"
+const RenderBake := preload("res://game/render/render_bake.gd")
 
 enum Quality { LOW, MEDIUM, HIGH }
 const QUALITY_NAMES := ["Low", "Medium", "High"]
@@ -71,6 +72,10 @@ func _ready() -> void:
 	_flush_details()
 	_load_quality()
 	_bake_navigation()
+	var bake := RenderBake.new()
+	bake.name = "RenderBake"
+	bake.world = self
+	add_child(bake)
 
 
 func _process(delta: float) -> void:

@@ -8,6 +8,35 @@ render_mode blend_mix, depth_draw_opaque, cull_back, diffuse_burley, specular_sc
 // 0 = Low, 1 = Medium, 2 = High (set by PortWorld.apply_quality)
 global uniform float rl_detail;
 
+// ---- Baked lighting (game/render/render_bake.gd) ------------------------------
+// The map's sun shadows and ambient occlusion are rendered once into textures
+// when a map loads; afterwards they cost a few texture reads per pixel. Low
+// quality (no real-time shadows) gets full sun shadows this way, and Medium /
+// High get baked shadows beyond the real-time shadow distance.
+global uniform float rl_bake_on;
+global uniform float rl_bake_dark;     // how dark baked sun shadow is (0..1 multiplier)
+global uniform float rl_bake_ao;       // ambient occlusion strength
+global uniform float rl_bake_fade;     // real-time shadow distance (0 = none: baked everywhere)
+global uniform sampler2D rl_bake_sun;
+global uniform vec3 rl_bake_sun_o;
+global uniform vec3 rl_bake_sun_r;
+global uniform vec3 rl_bake_sun_u;
+global uniform vec3 rl_bake_sun_f;
+global uniform vec4 rl_bake_sun_dim;   // width m, height m, width px, height px
+global uniform sampler2D rl_bake_height;
+global uniform vec3 rl_bake_h_o;
+global uniform vec4 rl_bake_h_dim;     // size m, min y, y range, px
+global uniform sampler2D rl_bake_lut;  // undoes any colour curve the GPU put on the bake
+const float BAKE_SUN_RANGE = 700.95;   // sun bake camera far - near
+const float BAKE_H_RANGE = 502.95;     // height bake camera far - near
+// Values are stored as bytes 32..255 (the low end can be squeezed by GPUs).
+const float BAKE_E0 = 32.0;
+const float BAKE_ES = 223.0;
+
+float bake_byte(float raw) {
+	return texelFetch(rl_bake_lut, ivec2(clamp(int(raw * 255.0 + 0.5), 0, 255), 0), 0).r * 255.0;
+}
+
 // 0 concrete, 1 asphalt, 2 painted steel, 3 corrugated container metal, 4 wood
 uniform int surface_type = 0;
 
@@ -98,7 +127,89 @@ vec3 tri_normal(vec3 p, vec3 n, vec3 w, float s, float strength) {
 	return normalize(n + nx * w.x + ny * w.y + nz * w.z);
 }
 
+// 1 = sun depth bake camera, 2 = height bake camera, 0 = normal rendering.
+// The bake cameras are orthographic with unique far planes.
+int bake_mode(mat4 pm) {
+	if (abs(pm[3][3] - 1.0) > 0.001) {
+		return 0;
+	}
+	float a = abs(pm[2][2]);
+	if (a < 1e-7) {
+		return 0;
+	}
+	float r1 = 2.0 / a;
+	float r2 = 1.0 / a;
+	if (abs(r1 - BAKE_SUN_RANGE) < 0.5 || abs(r2 - BAKE_SUN_RANGE) < 0.5) {
+		return 1;
+	}
+	if (abs(r1 - BAKE_H_RANGE) < 0.5 || abs(r2 - BAKE_H_RANGE) < 0.5) {
+		return 2;
+	}
+	return 0;
+}
+
+float bake_occ(ivec2 c, float self_d) {
+	ivec2 res = ivec2(rl_bake_sun_dim.zw);
+	if (c.x < 0 || c.y < 0 || c.x >= res.x || c.y >= res.y) {
+		return 1.0;
+	}
+	vec4 t = texelFetch(rl_bake_sun, c, 0);
+	if (t.b < 0.5) {
+		return 1.0;
+	}
+	float d = ((bake_byte(t.r) - BAKE_E0) + (bake_byte(t.g) - BAKE_E0) / BAKE_ES) / BAKE_ES;
+	return step(self_d, d);
+}
+
+float bake_height(vec2 xz) {
+	vec2 uv = vec2((xz.x - rl_bake_h_o.x) / rl_bake_h_dim.x + 0.5, (xz.y - rl_bake_h_o.z) / rl_bake_h_dim.x + 0.5);
+	vec4 t = texture(rl_bake_height, uv);
+	if (t.b < 0.5 || uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) {
+		return -1000.0;
+	}
+	return rl_bake_h_dim.y + (bake_byte(t.r) - BAKE_E0) / BAKE_ES * rl_bake_h_dim.z;
+}
+
+// Baked sun visibility (1 lit, 0 shadow) and ambient occlusion for a world point.
+vec2 bake_light(vec3 wp, vec3 n) {
+	float lit = 1.0;
+	float ndl = dot(n, -rl_bake_sun_f);
+	if (ndl > 0.0) {
+		vec3 rel = wp + n * 0.1 - rl_bake_sun_o;
+		vec2 px = vec2(dot(rel, rl_bake_sun_r) / rl_bake_sun_dim.x + 0.5, 0.5 - dot(rel, rl_bake_sun_u) / rl_bake_sun_dim.y) * rl_bake_sun_dim.zw - 0.5;
+		float self_d = dot(rel, rl_bake_sun_f) / BAKE_SUN_RANGE - 0.18 / BAKE_SUN_RANGE;
+		ivec2 i0 = ivec2(floor(px));
+		vec2 f = fract(px);
+		float s00 = bake_occ(i0, self_d);
+		float s10 = bake_occ(i0 + ivec2(1, 0), self_d);
+		float s01 = bake_occ(i0 + ivec2(0, 1), self_d);
+		float s11 = bake_occ(i0 + ivec2(1, 1), self_d);
+		lit = mix(mix(s00, s10, f.x), mix(s01, s11, f.x), f.y);
+		lit = mix(1.0, lit, smoothstep(0.0, 0.12, ndl));
+	}
+	// Ambient occlusion from the height map: things taller than this point
+	// close by (walls, containers, kerbs) darken it.
+	vec2 c = wp.xz + n.xz * 0.3;
+	float occ = 0.0;
+	int taps = rl_detail < 0.5 ? 4 : 8;   // Low: half the samples
+	for (int i = 0; i < taps; i++) {
+		float ang = float(i) * 6.283185 / float(taps) + 0.4;
+		vec2 d = vec2(cos(ang), sin(ang));
+		float r = (i % 2 == 0) ? 0.8 : 2.0;
+		float h = bake_height(c + d * r);
+		float facing = clamp(dot(d, n.xz) + 1.0, 0.0, 1.0);
+		occ += clamp((h - wp.y) / (r * 1.6), 0.0, 1.0) * facing;
+	}
+	occ /= float(taps);
+	float ao = 1.0 - occ * (n.y > 0.5 ? 0.75 : 0.45);
+	return vec2(lit, ao);
+}
+
 void fragment() {
+	int bmode = local_space ? 0 : bake_mode(PROJECTION_MATRIX);
+	if (local_space && abs(PROJECTION_MATRIX[3][3] - 1.0) < 0.001 && bake_mode(PROJECTION_MATRIX) > 0) {
+		discard;   // viewmodels and characters never go into the bake
+	}
 	vec3 n = normalize(w_nrm);
 	vec3 tw = local_space ? tri_weights(normalize(l_nrm)) : tri_weights(n);
 	vec3 p = local_space ? l_pos * local_scale : w_pos;
@@ -287,8 +398,40 @@ void fragment() {
 		nb = tri_normal(p, nb, tw, s * 1.5, bump * nscale);
 	}
 
+	float spec = 0.5;
+	if (rl_bake_on > 0.5 && !local_space && bmode == 0) {
+		vec2 bl = bake_light(w_pos, n);
+		float fade = 1.0;
+		if (rl_bake_fade > 0.0) {
+			fade = smoothstep(rl_bake_fade * 0.7, rl_bake_fade, length(w_pos - CAMERA_POSITION_WORLD));
+		}
+		float shade = mix(1.0, mix(rl_bake_dark, 1.0, bl.x), fade);
+		shade *= mix(1.0, bl.y, rl_bake_ao);
+		col *= shade;
+		spec *= mix(0.3, 1.0, bl.x * fade + (1.0 - fade));
+	}
+
 	ALBEDO = col;
 	ROUGHNESS = clamp(rough, 0.02, 1.0);
 	METALLIC = clamp(metal, 0.0, 1.0);
+	SPECULAR = spec;
 	NORMAL = normalize((VIEW_MATRIX * vec4(nb, 0.0)).xyz);
+	if (bmode == 1) {
+		float d = clamp(dot(w_pos - rl_bake_sun_o, rl_bake_sun_f) / BAKE_SUN_RANGE, 0.0, 0.9999);
+		float v = d * BAKE_ES;
+		float hi = (BAKE_E0 + floor(v)) / 255.0;
+		float lo = (BAKE_E0 + floor(fract(v) * BAKE_ES)) / 255.0;
+		ALBEDO = vec3(0.0);
+		METALLIC = 0.0;
+		SPECULAR = 0.0;
+		ROUGHNESS = 1.0;
+		EMISSION = vec3(hi, lo, 1.0);
+	} else if (bmode == 2) {
+		float h = clamp((w_pos.y - rl_bake_h_dim.y) / rl_bake_h_dim.z, 0.0, 1.0);
+		ALBEDO = vec3(0.0);
+		METALLIC = 0.0;
+		SPECULAR = 0.0;
+		ROUGHNESS = 1.0;
+		EMISSION = vec3((BAKE_E0 + floor(h * BAKE_ES + 0.5)) / 255.0, 0.0, 1.0);
+	}
 }

@@ -37,6 +37,63 @@ rl_detail={
 "value": 1.0
 }
 
+rl_bake_on={
+"type": "float",
+"value": 0.0
+}
+rl_bake_dark={
+"type": "float",
+"value": 0.45
+}
+rl_bake_ao={
+"type": "float",
+"value": 1.0
+}
+rl_bake_fade={
+"type": "float",
+"value": 0.0
+}
+rl_bake_sun={
+"type": "sampler2D",
+"value": ""
+}
+rl_bake_sun_o={
+"type": "vec3",
+"value": Vector3(0, 0, 0)
+}
+rl_bake_sun_r={
+"type": "vec3",
+"value": Vector3(1, 0, 0)
+}
+rl_bake_sun_u={
+"type": "vec3",
+"value": Vector3(0, 1, 0)
+}
+rl_bake_sun_f={
+"type": "vec3",
+"value": Vector3(0, 0, -1)
+}
+rl_bake_sun_dim={
+"type": "vec4",
+"value": Vector4(1, 1, 1, 1)
+}
+rl_bake_height={
+"type": "sampler2D",
+"value": ""
+}
+rl_bake_lut={
+"type": "sampler2D",
+"value": ""
+}
+rl_bake_h_o={
+"type": "vec3",
+"value": Vector3(0, 0, 0)
+}
+rl_bake_h_dim={
+"type": "vec4",
+"value": Vector4(1, 0, 1, 1)
+}
+
 [navigation]
 
 world/map_use_async_iterations=false

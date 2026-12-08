@@ -64,6 +64,10 @@ FIRE, ADS, RELOAD, SWAP, JUMP, SLIDE (crouch), lean Q/E, **INSP** tap = random i
 Inspects cancel instantly into fire, aim, reload or sprint. Stand in the inspect booth (blue wall, west of spawn) for **SHOWCASE VIEW**.
 MENU has sensitivity, FOV, gyro, animation intensity, graphics preset and the HUD layout editor.
 
+## Render pipeline
+- **Quality tiers** (Low / Medium / High) picked from the GPU on first launch, with an error guard that drops back if a tier misbehaves, an FPS cap and automatic resolution.
+- **Baked lighting** (`game/render/render_bake.gd`): when a map comes on screen, its sun shadows and ambient occlusion are rendered once into textures and read by `surface.gdshader`. Low gets full sun shadows with no shadow maps at run time; Medium/High use real-time shadows near you and baked ones beyond. A calibration ramp undoes any colour curve the GPU puts on the bake, and a ground check turns baked lighting off if the result looks wrong.
+
 ## Graphics presets
 Low / Medium / High in **MENU → Graphics**. On first launch the game measures your FPS and picks one automatically (saved to `user://graphics.cfg`).
 

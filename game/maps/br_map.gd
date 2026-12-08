@@ -35,6 +35,7 @@ var _barrels: Array[Transform3D] = []
 
 func build() -> void:
 	position = ORIGIN
+	add_to_group("rl_bake_map")
 	_rng.seed = 7171
 	_make_materials()
 	_ground()
