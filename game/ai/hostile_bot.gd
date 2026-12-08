@@ -4,7 +4,7 @@ extends CharacterBody3D
 ## reacts after a short delay, then strafes and fires in bursts. Accuracy falls off
 ## with distance and when the player is moving fast or crouched. Ragdolls on death.
 
-const Mannequin := preload("res://game/actors/mannequin.gd")
+const Soldier := preload("res://game/actors/soldier.gd")
 
 enum AIState { PATROL, ENGAGE, SEARCH, DEAD }
 
@@ -25,7 +25,7 @@ var view_range: float = 45.0
 
 var health: int = 100
 var state: int = AIState.PATROL
-var _model: Dictionary
+var soldier: Node3D  # Soldier
 var _agent: NavigationAgent3D
 var _rng := RandomNumberGenerator.new()
 var _phase: float = 0.0
@@ -67,8 +67,10 @@ func _ready() -> void:
 	head_col.position = Vector3(0, 1.66, 0)
 	add_child(head_col)
 	set_meta("hit_target", self)
-	_model = Mannequin.build(world, Color(0.62, 0.14, 0.12))
-	add_child(_model["root"] as Node3D)
+	soldier = Soldier.new()
+	add_child(soldier)
+	var outfits: Array = Soldier.OUTFITS.keys()
+	soldier.setup(world, outfits[_rng.randi() % outfits.size()], Color(0.9, 0.15, 0.1))
 	_build_flash()
 	var tag := Label3D.new()
 	tag.text = bot_name
@@ -110,7 +112,7 @@ func _build_flash() -> void:
 	mat.albedo_texture = gt
 	_flash.material_override = mat
 	_flash.visible = false
-	(_model["muzzle"] as Marker3D).add_child(_flash)
+	soldier.muzzle.add_child(_flash)
 
 
 # ------------------------------------------------------------------------------
@@ -130,6 +132,8 @@ func take_hit(damage: int, head_mult: float, pos: Vector3, normal: Vector3, shap
 			state = AIState.SEARCH
 			_lost_t = 0.0
 	var killed := health <= 0
+	if not killed:
+		soldier.hit_react(head)
 	if killed:
 		_die(-normal * (6.0 if head else 4.0) + Vector3(0, 1.5, 0), "head" if head else "torso")
 		if match_node != null:
@@ -151,9 +155,7 @@ func take_explosion(damage: int, from: Vector3) -> void:
 func _die(impulse: Vector3, part: String) -> void:
 	state = AIState.DEAD
 	health = 0
-	var root: Node3D = _model["root"]
-	Mannequin.make_ragdoll(get_parent(), _model, impulse, part)
-	root.visible = false
+	soldier.ragdoll(impulse * 6.0, part == "head")
 	for c in get_children():
 		if c is CollisionShape3D:
 			(c as CollisionShape3D).disabled = true
@@ -183,7 +185,7 @@ func _respawn() -> void:
 			best = sp
 	global_position = best + Vector3(_rng.randf_range(-1.5, 1.5), 0.0, _rng.randf_range(-1.5, 1.5))
 	velocity = Vector3.ZERO
-	(_model["root"] as Node3D).visible = true
+	soldier.reset_pose()
 	for c in get_children():
 		if c is CollisionShape3D:
 			(c as CollisionShape3D).disabled = false
@@ -342,8 +344,8 @@ func _physics_process(delta: float) -> void:
 		rotation.y = lerp_angle(rotation.y, target_yaw, 1.0 - exp(-10.0 * delta))
 
 	var spd := Vector2(velocity.x, velocity.z).length()
-	_phase += spd * delta * 2.4
-	Mannequin.animate(_model, _phase, clampf(spd / 3.5, 0.0, 1.0), 0.0, _aim_pitch)
+	soldier.set("aim_pitch", _aim_pitch)
+	soldier.set_motion(spd, 0.0, 0.0 if is_on_floor() else 1.0, 1.0 if state == AIState.ENGAGE else 0.6)
 
 
 func _update_shooting(delta: float, dist: float) -> void:
@@ -366,7 +368,8 @@ func _update_shooting(delta: float, dist: float) -> void:
 
 func _fire(dist: float) -> void:
 	_flash_t = 0.0
-	var muzzle: Marker3D = _model["muzzle"]
+	soldier.fire()
+	var muzzle: Marker3D = soldier.muzzle
 	var from := muzzle.global_position
 	if sfx != null:
 		sfx.play_at("shot_rifle", from, -1.0)
