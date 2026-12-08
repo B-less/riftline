@@ -5,6 +5,7 @@ extends CanvasLayer
 ## - Medals: double/triple kills, streaks, headshots, revenge, first blood
 
 const RADAR_RANGE := 45.0
+const MapView := preload("res://game/ui/map_view.gd")
 
 var game: Node
 var player: Node3D
@@ -27,6 +28,17 @@ var _lobby_mode: Label
 var _lobby_clock: Label
 var _lobby_list: GridContainer
 var _lobby_start: Button
+var _lobby_map: Control
+# Battle Royale
+var _armor_bar: ProgressBar
+var _heal_btn: Button
+var _zone_label: Label
+var _map_btn: Button
+var _map_panel: Control
+var _result: PanelContainer
+var _result_title: Label
+var _result_sub: Label
+var _spec_label: Label
 
 
 func setup() -> void:
@@ -74,6 +86,7 @@ func setup() -> void:
 	add_child(_medal_box)
 
 	_build_lobby()
+	_build_br()
 	game.hud_event.connect(_on_event)
 	pickups.picked.connect(func(text: String) -> void:
 		_medal(text, Color(1.0, 0.85, 0.45), 20, false)
@@ -139,6 +152,17 @@ func _build_lobby() -> void:
 	_lobby_start.add_theme_color_override("font_hover_color", Color(0.08, 0.05, 0.02))
 	_lobby_start.pressed.connect(func() -> void: game.call("start_now"))
 	v.add_child(_lobby_start)
+	_lobby_map = MapView.new()
+	_lobby_map.game = game
+	_lobby_map.pick_mode = true
+	_lobby_map.set_anchors_preset(Control.PRESET_CENTER_RIGHT)
+	_lobby_map.offset_left = -330.0
+	_lobby_map.offset_right = -20.0
+	_lobby_map.offset_top = -155.0
+	_lobby_map.offset_bottom = 155.0
+	_lobby_map.visible = false
+	_lobby_map.picked.connect(func(p: Vector3) -> void: game.call("choose_drop", p))
+	add_child(_lobby_map)
 
 
 func _refresh_lobby() -> void:
@@ -171,6 +195,16 @@ func _process(_delta: float) -> void:
 		if ch != null:
 			ch.visible = not lob
 	_lobby.visible = lob
+	var br: Node = game.get("br")
+	var br_lobby := lob and (br != null or int(game.get("lan_br_size")) > 0)
+	_lobby_map.visible = br_lobby and br != null
+	if br_lobby:
+		_lobby.offset_left = -560.0
+		_lobby.offset_right = -10.0
+	else:
+		_lobby.offset_left = -300.0
+		_lobby.offset_right = 300.0
+	_update_br(br)
 	if lob:
 		var t := float(game.get("lobby_left"))
 		_lobby_clock.text = "%d:%02d" % [int(ceil(t)) / 60, int(ceil(t)) % 60]
@@ -200,9 +234,31 @@ func _draw_radar() -> void:
 	var pp := player.global_position
 	var fwd := -player.global_basis.z
 	var yaw := atan2(fwd.x, -fwd.z)
+	var br: Node = game.get("br")
+	var rng := RADAR_RANGE if br == null else 90.0
 	var to_screen := func(p: Vector3) -> Vector2:
-		var d := Vector2(p.x - pp.x, p.z - pp.z) / RADAR_RANGE * r
+		var d := Vector2(p.x - pp.x, p.z - pp.z) / rng * r
 		return d.rotated(-yaw)
+	if br != null:
+		var zc: Vector2 = br.get("zone_c")
+		var nc: Vector2 = br.get("next_c")
+		var zp: Vector2 = to_screen.call(Vector3(zc.x, 0, zc.y))
+		var np: Vector2 = to_screen.call(Vector3(nc.x, 0, nc.y))
+		_clipped_circle(c + zp, float(br.get("zone_r")) / rng * r, c, r - 1.0, Color(0.35, 0.6, 1.0, 0.9), 2.0)
+		if bool(br.get("started")):
+			_clipped_circle(c + np, float(br.get("next_r")) / rng * r, c, r - 1.0, Color(1, 1, 1, 0.6), 1.0)
+		for b in game.get("_bots"):
+			if int(b.get("team")) == 0 and not bool(b.call("is_dead")):
+				var tv: Vector2 = to_screen.call((b as Node3D).global_position)
+				if tv.length() > r - 4.0:
+					tv = tv.normalized() * (r - 4.0)
+				_radar.draw_circle(c + tv, 4.0, Color(0.4, 0.7, 1.0))
+		for av in (game.get("_avatars") as Dictionary).values():
+			if bool(av.get("is_mate")) and (av as Node3D).visible:
+				var av_v: Vector2 = to_screen.call((av as Node3D).global_position)
+				if av_v.length() > r - 4.0:
+					av_v = av_v.normalized() * (r - 4.0)
+				_radar.draw_circle(c + av_v, 4.0, Color(0.4, 0.7, 1.0))
 	# Loot
 	for it: Dictionary in pickups.get("items"):
 		if float(it["respawn"]) > 0.0:
@@ -210,6 +266,10 @@ func _draw_radar() -> void:
 		var v: Vector2 = to_screen.call((it["node"] as Node3D).global_position)
 		if v.length() < r - 4.0:
 			var col := Color(1.0, 0.8, 0.3, 0.9) if it["kind"] == "gun" else Color(0.6, 1.0, 0.5, 0.9)
+			if it["kind"] == "armor":
+				col = Color(0.5, 0.7, 1.0, 0.9)
+			elif it["kind"] == "med":
+				col = Color(1.0, 0.5, 0.5, 0.9)
 			_radar.draw_rect(Rect2(c + v - Vector2(2.5, 2.5), Vector2(5, 5)), col)
 	# Enemies: visible on the radar while shooting (like unsuppressed fire).
 	var enemies: Array = []
@@ -220,6 +280,8 @@ func _draw_radar() -> void:
 		if not is_instance_valid(n) or not n.visible:
 			continue
 		if n.has_method("is_dead") and bool(n.call("is_dead")):
+			continue
+		if (n.has_method("is_friend") and bool(n.call("is_friend"))) or n.get("is_mate") == true:
 			continue
 		var ft := float(n.get("_flash_t"))
 		if ft > 2.5:
@@ -263,8 +325,21 @@ func _on_event(kind: String, data: Dictionary) -> void:
 			if pickups != null:
 				pickups.call("drop_local_primary")
 		"spawn":
-			if weapons != null and game != null:
+			if weapons != null and game != null and game.get("br") == null:
 				weapons.call("set_primary", String(game.get("local_gun")))
+			_spec_label.visible = false
+		"zone":
+			_medal(String(data.get("text", "")), Color(0.5, 0.75, 1.0), 24, false)
+		"spectate":
+			_spec_label.text = "SPECTATING  %s" % String(data.get("name", ""))
+			_spec_label.visible = true
+		"br_out":
+			_show_result("ELIMINATED", "Your team placed #%d of %d" % [int(data["place"]), int(data["teams"])], false)
+		"br_result":
+			if bool(data.get("win", false)):
+				_show_result("CHAMPIONS!", "Last team standing  •  %d kills" % int(game.get("kills")), true)
+			elif not _result.visible:
+				_show_result("MATCH OVER", "%s won  •  you placed #%d" % [String(data.get("winner", "?")), int(data.get("place", 0))], false)
 		"match_over":
 			_first_blood = true
 			_streak = 0
@@ -314,3 +389,205 @@ func _medal(text: String, col: Color, size: int, loud: bool) -> void:
 	tw.tween_callback(l.queue_free)
 	if loud and sfx != null:
 		sfx.play("kill", -3.0)
+
+
+# ------------------------------------------------------------------------------
+# Battle Royale HUD
+# ------------------------------------------------------------------------------
+
+func _styled_button(text: String, col: Color, dark_text: bool = true) -> Button:
+	var b := Button.new()
+	b.text = text
+	b.add_to_group("hud_block")
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = col
+	sb.set_corner_radius_all(8)
+	sb.content_margin_left = 12
+	sb.content_margin_right = 12
+	for st in ["normal", "hover", "pressed", "focus"]:
+		b.add_theme_stylebox_override(st, sb)
+	var fc := Color(0.06, 0.05, 0.03) if dark_text else Color(1, 1, 1)
+	for st in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color"]:
+		b.add_theme_color_override(st, fc)
+	return b
+
+
+func _build_br() -> void:
+	_armor_bar = ProgressBar.new()
+	_armor_bar.max_value = 100
+	_armor_bar.show_percentage = false
+	_armor_bar.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	_armor_bar.offset_left = -145.0
+	_armor_bar.offset_right = 145.0
+	_armor_bar.offset_top = -46.0
+	_armor_bar.offset_bottom = -38.0
+	var fill := StyleBoxFlat.new()
+	fill.bg_color = Color(0.35, 0.65, 1.0)
+	fill.set_corner_radius_all(3)
+	var bg := StyleBoxFlat.new()
+	bg.bg_color = Color(0, 0, 0, 0.45)
+	bg.set_corner_radius_all(3)
+	_armor_bar.add_theme_stylebox_override("fill", fill)
+	_armor_bar.add_theme_stylebox_override("background", bg)
+	_armor_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_armor_bar.visible = false
+	add_child(_armor_bar)
+
+	_heal_btn = _styled_button("HEAL", Color(0.85, 0.25, 0.25), false)
+	_heal_btn.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	_heal_btn.offset_left = 160.0
+	_heal_btn.offset_right = 260.0
+	_heal_btn.offset_top = -96.0
+	_heal_btn.offset_bottom = -50.0
+	_heal_btn.pressed.connect(func() -> void: game.call("use_med"))
+	_heal_btn.visible = false
+	add_child(_heal_btn)
+
+	_zone_label = Label.new()
+	_zone_label.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	_zone_label.offset_left = -260.0
+	_zone_label.offset_right = 260.0
+	_zone_label.offset_top = 64.0
+	_zone_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_zone_label.add_theme_font_size_override("font_size", 18)
+	_zone_label.add_theme_constant_override("outline_size", 6)
+	_zone_label.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.85))
+	_zone_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_zone_label.visible = false
+	add_child(_zone_label)
+
+	_map_btn = _styled_button("MAP", Color(0.2, 0.24, 0.3, 0.9), false)
+	_map_btn.position = Vector2(150, 150)
+	_map_btn.size = Vector2(64, 40)
+	_map_btn.pressed.connect(func() -> void: _map_panel.visible = not _map_panel.visible)
+	_map_btn.visible = false
+	add_child(_map_btn)
+
+	_map_panel = MapView.new()
+	_map_panel.game = game
+	_map_panel.set_anchors_preset(Control.PRESET_CENTER)
+	_map_panel.offset_left = -250.0
+	_map_panel.offset_right = 250.0
+	_map_panel.offset_top = -250.0
+	_map_panel.offset_bottom = 250.0
+	_map_panel.visible = false
+	_map_panel.gui_input.connect(func(e: InputEvent) -> void:
+		if (e is InputEventMouseButton and (e as InputEventMouseButton).pressed) or (e is InputEventScreenTouch and (e as InputEventScreenTouch).pressed):
+			_map_panel.visible = false
+	)
+	add_child(_map_panel)
+
+	_spec_label = Label.new()
+	_spec_label.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	_spec_label.offset_left = -250.0
+	_spec_label.offset_right = 250.0
+	_spec_label.offset_top = -140.0
+	_spec_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_spec_label.add_theme_font_size_override("font_size", 20)
+	_spec_label.add_theme_color_override("font_color", Color(0.55, 0.8, 1.0))
+	_spec_label.add_theme_constant_override("outline_size", 6)
+	_spec_label.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.85))
+	_spec_label.visible = false
+	add_child(_spec_label)
+
+	_result = PanelContainer.new()
+	_result.set_anchors_preset(Control.PRESET_CENTER)
+	_result.offset_left = -270.0
+	_result.offset_right = 270.0
+	_result.offset_top = -130.0
+	_result.offset_bottom = 130.0
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.03, 0.04, 0.06, 0.92)
+	sb.set_corner_radius_all(12)
+	sb.border_width_top = 4
+	sb.border_color = Color(1.0, 0.62, 0.15)
+	sb.content_margin_left = 20
+	sb.content_margin_right = 20
+	sb.content_margin_top = 18
+	sb.content_margin_bottom = 18
+	_result.add_theme_stylebox_override("panel", sb)
+	_result.visible = false
+	add_child(_result)
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 10)
+	_result.add_child(v)
+	_result_title = Label.new()
+	_result_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_result_title.add_theme_font_size_override("font_size", 44)
+	v.add_child(_result_title)
+	_result_sub = Label.new()
+	_result_sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_result_sub.add_theme_font_size_override("font_size", 18)
+	v.add_child(_result_sub)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 12)
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	v.add_child(row)
+	var watch := _styled_button("KEEP WATCHING", Color(0.25, 0.3, 0.38), false)
+	watch.custom_minimum_size = Vector2(190, 52)
+	watch.pressed.connect(func() -> void: _result.visible = false)
+	row.add_child(watch)
+	var back := _styled_button("BACK TO MENU", Color(1.0, 0.62, 0.15))
+	back.custom_minimum_size = Vector2(190, 52)
+	back.pressed.connect(func() -> void:
+		_result.visible = false
+		game.call("leave", true)
+	)
+	row.add_child(back)
+
+
+func _show_result(title: String, sub: String, win: bool) -> void:
+	_result_title.text = title
+	_result_title.add_theme_color_override("font_color", Color(1.0, 0.82, 0.3) if win else Color(1.0, 0.45, 0.4))
+	_result_sub.text = sub
+	_result.visible = true
+	if win and sfx != null:
+		sfx.play("kill", 0.0)
+
+
+func _update_br(br: Node) -> void:
+	var on := br != null and touch_hud.visible and not bool(game.get("in_lobby"))
+	var alive := bool(game.get("alive"))
+	_armor_bar.visible = on and alive and int(game.get("armor")) > 0
+	_armor_bar.value = int(game.get("armor"))
+	var meds := int(game.get("meds"))
+	_heal_btn.visible = on and alive and meds > 0
+	_heal_btn.text = "HEAL x%d" % meds
+	_map_btn.visible = on
+	if not on:
+		_map_panel.visible = false
+		_zone_label.visible = false
+		if br == null:
+			_result.visible = false
+		return
+	# Hide the "Respawning..." death text: no respawns in Battle Royale.
+	var dl := touch_hud.get("_death_label") as Label
+	if dl != null and not alive and not _result.visible:
+		dl.visible = false
+	var t := float(br.call("time_to_next"))
+	var txt := ""
+	if bool(br.get("shrinking")):
+		txt = "ZONE CLOSING  %d:%02d" % [int(t) / 60, int(t) % 60]
+	elif int(br.get("phase")) < br.PHASES.size():
+		txt = "ZONE SHRINKS IN  %d:%02d" % [int(t) / 60, int(t) % 60]
+	else:
+		txt = "FINAL ZONE"
+	txt += "   •   %d TEAMS LEFT" % int(br.call("teams_alive"))
+	var out := alive and bool(br.call("outside", (game.get("player") as Node3D).global_position))
+	if out:
+		txt = "OUTSIDE THE ZONE - GET TO SAFETY!\n" + txt
+	_zone_label.text = txt
+	_zone_label.add_theme_color_override("font_color", Color(1.0, 0.4, 0.35) if out else Color(0.75, 0.88, 1.0))
+	_zone_label.visible = true
+
+
+## Draws a circle outline but only the parts inside the radar disc.
+func _clipped_circle(center: Vector2, radius: float, clip_c: Vector2, clip_r: float, col: Color, w: float) -> void:
+	var n := 72
+	var prev := center + Vector2(radius, 0)
+	for i in range(1, n + 1):
+		var a := TAU * float(i) / float(n)
+		var p := center + Vector2(cos(a), sin(a)) * radius
+		if prev.distance_to(clip_c) <= clip_r and p.distance_to(clip_c) <= clip_r:
+			_radar.draw_line(prev, p, col, w, true)
+		prev = p

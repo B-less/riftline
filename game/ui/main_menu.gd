@@ -4,6 +4,8 @@ extends CanvasLayer
 
 signal practice_requested(difficulty: int, bots: int, ffa: bool)
 signal host_requested
+signal br_requested(difficulty: int, team_size: int)
+signal host_br_requested(team_size: int)
 signal join_requested(ip: String)
 signal loadout_changed(outfit: String, camo: String)
 signal primary_changed(gun: String)
@@ -19,6 +21,7 @@ var menu_cam: Camera3D
 var _name_edit: LineEdit
 var _diff: OptionButton
 var _ffa_btn: Button
+var _br_team: OptionButton
 var _bots: OptionButton
 var _ip_edit: LineEdit
 var _rooms_box: VBoxContainer
@@ -120,10 +123,30 @@ func _ready() -> void:
 	)
 	prow.add_child(play)
 
+	v.add_child(_label("BATTLE ROYALE  (12 players, last team standing)"))
+	var brow := HBoxContainer.new()
+	brow.add_theme_constant_override("separation", 8)
+	v.add_child(brow)
+	_br_team = OptionButton.new()
+	for t in ["Solo", "Duo", "Squad (4)"]:
+		_br_team.add_item(t)
+	_br_team.select(2)
+	_br_team.custom_minimum_size = Vector2(150, 46)
+	brow.add_child(_br_team)
+	var brb := _button("BATTLE ROYALE", Color(0.35, 0.6, 1.0))
+	brb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	brb.pressed.connect(func() -> void:
+		br_requested.emit(_diff.selected, [1, 2, 4][_br_team.selected])
+	)
+	brow.add_child(brb)
+
 	v.add_child(_label("LAN MULTIPLAYER  (same Wi-Fi or hotspot)"))
 	var host := _button("HOST GAME", Color(0.3, 0.75, 0.5))
 	host.pressed.connect(func() -> void: host_requested.emit())
 	v.add_child(host)
+	var hbr := _button("HOST BATTLE ROYALE  (teams from the box above)", Color(0.35, 0.6, 1.0))
+	hbr.pressed.connect(func() -> void: host_br_requested.emit([1, 2, 4][_br_team.selected]))
+	v.add_child(hbr)
 	var games := _label("Games found nearby:")
 	games.add_theme_font_size_override("font_size", 14)
 	v.add_child(games)

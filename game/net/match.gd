@@ -18,7 +18,11 @@ const RESPAWN_TIME := 3.5
 const WEAPON_NAMES := ["VK-7", "MX-9", "P-45", "KNIFE", "FRAG"]
 const GRENADE_ID := 4
 const GRENADE_RADIUS := 6.5
-const BOT_NAMES := ["BOT ALPHA", "BOT BRAVO", "BOT CHARLIE", "BOT DELTA", "BOT ECHO", "BOT FOXTROT", "BOT GOLF", "BOT HOTEL"]
+const BOT_NAMES := ["BOT ALPHA", "BOT BRAVO", "BOT CHARLIE", "BOT DELTA", "BOT ECHO", "BOT FOXTROT", "BOT GOLF", "BOT HOTEL",
+	"BOT INDIA", "BOT JULIET", "BOT KILO", "BOT LIMA", "BOT MIKE", "BOT NOVA"]
+const BRMode := preload("res://game/modes/br_mode.gd")
+const BRMap := preload("res://game/maps/br_map.gd")
+const BR_PLAYERS := 12
 
 enum Mode { MENU, PRACTICE, HOST, CLIENT }
 
@@ -33,6 +37,20 @@ var fx: Node
 var sfx: Node
 var grenades: Node
 var pickups: Node
+# Battle Royale
+var br: Node = null                 # BRMode while a Battle Royale is running
+var armor: int = 0
+var meds: int = 0
+var br_drop := Vector3.INF          # landing spot picked on the lobby map
+var lan_br_size: int = 0            # LAN host chose Battle Royale (team size)
+var _peer_team: Dictionary = {}     # LAN BR: peer -> team
+var _dead_peers: Dictionary = {}
+var _drop_choice: Dictionary = {}   # LAN BR: peer -> Vector3
+var _armor_srv: Dictionary = {}
+var _loot_n: int = 0
+var _port_spawns: Array[Vector3] = []
+var _br_seed: int = 0
+var _br_names: Dictionary = {}
 # Waiting lobby before every match
 const LOBBY_BOTS := 8.0
 const LOBBY_LAN := 30.0
@@ -215,33 +233,270 @@ func start_practice(difficulty_idx: int, bot_count: int, p_ffa: bool = false) ->
 	_match_over = false
 	_ffa_over_t = -1.0
 	difficulty = difficulty_idx
+	for i in bot_count:
+		var b := _spawn_bot(i, difficulty_idx, -1)
+		b.global_position = spawn_points[(i * 5 + 3) % spawn_points.size()] + Vector3(randf_range(-1.5, 1.5), 0, randf_range(-1.5, 1.5))
+	mode_changed.emit(mode)
+	_begin_lobby(LOBBY_BOTS)
+
+
+func _spawn_bot(i: int, difficulty_idx: int, team: int) -> Node3D:
 	var react: Array[float] = [1.0, 0.5, 0.25]
 	var acc: Array[float] = [0.12, 0.26, 0.42]
 	var dmg_min: Array[int] = [6, 9, 12]
 	var dmg_max: Array[int] = [9, 13, 17]
 	var sight: Array[float] = [30.0, 45.0, 60.0]
-	for i in bot_count:
-		var b := HostileBot.new()
-		b.name = "Bot%d" % i
-		b.bot_name = BOT_NAMES[i % BOT_NAMES.size()]
-		b.match_node = self
-		b.player = player
-		b.fx = fx
-		b.sfx = sfx
-		b.world = world
-		b.spawn_points = spawn_points
-		b.reaction_time = react[difficulty_idx]
-		b.accuracy = acc[difficulty_idx]
-		b.damage_min = dmg_min[difficulty_idx]
-		b.damage_max = dmg_max[difficulty_idx]
-		b.view_range = sight[difficulty_idx]
-		b.ffa = ffa
-		add_child(b)
-		b.global_position = spawn_points[(i * 5 + 3) % spawn_points.size()] + Vector3(randf_range(-1.5, 1.5), 0, randf_range(-1.5, 1.5))
-		b.visible = false
-		_bots.append(b)
+	var b := HostileBot.new()
+	b.name = "Bot%d" % i
+	b.bot_name = BOT_NAMES[i % BOT_NAMES.size()]
+	b.match_node = self
+	b.player = player
+	b.fx = fx
+	b.sfx = sfx
+	b.world = world
+	b.spawn_points = spawn_points
+	b.reaction_time = react[difficulty_idx]
+	b.accuracy = acc[difficulty_idx]
+	b.damage_min = dmg_min[difficulty_idx]
+	b.damage_max = dmg_max[difficulty_idx]
+	b.view_range = sight[difficulty_idx]
+	b.ffa = ffa
+	b.team = team
+	add_child(b)
+	b.visible = false
+	_bots.append(b)
+	return b
+
+
+# ==============================================================================
+# BATTLE ROYALE
+# ==============================================================================
+
+func _ensure_br_map() -> Node3D:
+	var mp := world.get_node_or_null("BRMap") as Node3D
+	if mp == null:
+		mp = BRMap.new()
+		mp.name = "BRMap"
+		mp.set("world", world)
+		world.add_child(mp)
+		mp.call("build")
+	return mp
+
+
+func _br_common(mp: Node3D, team_size: int, seed_val: int, lan: bool) -> void:
+	if _port_spawns.is_empty():
+		_port_spawns = spawn_points.duplicate()
+	br = BRMode.new()
+	br.name = "BR"
+	add_child(br)
+	br.call("setup", self, mp, team_size, seed_val, lan)
+	mode_label = String(br.call("mode_name"))
+	spawn_points.assign(mp.get("drop_spots"))
+	armor = 0
+	meds = 0
+	br_drop = Vector3.INF
+	_dead_peers.clear()
+	pickups.call("place_br_loot", mp.get("loot_spots"), seed_val)
+	weapons.call("set_br_loadout")
+	hud_event.emit("meds", {})
+	hud_event.emit("armor", {})
+
+
+## Battle Royale vs bots. team_size 1 / 2 / 4; bots fill every team.
+func start_br(difficulty_idx: int, team_size: int) -> void:
+	leave(false)
+	var mp := _ensure_br_map()
+	mode = Mode.PRACTICE
+	ffa = true
+	difficulty = difficulty_idx
+	kills = 0
+	deaths = 0
+	_match_over = false
+	_br_common(mp, team_size, randi(), false)
+	var nteams := BR_PLAYERS / team_size
+	for t in nteams:
+		br.call("add_team", t, "YOUR SQUAD" if t == 0 else "SQUAD %d" % (t + 1))
+	br.set("my_team", 0)
+	var drops: Array[Vector3] = spawn_points
+	for i in BR_PLAYERS - 1:
+		var team := (i + 1) / team_size
+		var b := _spawn_bot(i, difficulty_idx, team)
+		var base: Vector3 = drops[(team * 5 + 2) % drops.size()]
+		if team == 0:
+			base = drops[0]
+		b.global_position = base + Vector3(randf_range(-4, 4), 0.2, randf_range(-4, 4))
+		if team_size == 1:
+			(br.get("teams") as Dictionary)[team]["name"] = String(b.get("bot_name"))
 	mode_changed.emit(mode)
-	_begin_lobby(LOBBY_BOTS)
+	_begin_lobby(LOBBY_BOTS + 6.0)
+
+
+func _team_alive_offline(t: int) -> bool:
+	if t == 0 and alive:
+		return true
+	for b in _bots:
+		if int(b.get("team")) == t and not bool(b.call("is_dead")):
+			return true
+	return false
+
+
+func _team_alive_lan(t: int) -> bool:
+	for id: int in _peer_team.keys():
+		if int(_peer_team[id]) == t and not _dead_peers.has(id) and roster.has(id):
+			return true
+	return false
+
+
+func _br_check() -> void:
+	if br == null:
+		return
+	br.call("check_teams", Callable(self, "_team_alive_lan" if is_networked() else "_team_alive_offline"))
+
+
+func on_bot_zone_death(bot: Node) -> void:
+	bot.set("deaths", int(bot.get("deaths")) + 1)
+	_add_feed("THE ZONE", String(bot.get("bot_name")), "ZONE", false)
+	_br_check()
+
+
+## After you are knocked out: watch a living teammate if there is one.
+func _br_after_local_death() -> void:
+	_br_check()
+	_respawn_t = -1.0
+	var mate: Node3D = null
+	if is_networked():
+		for id: int in _peer_team.keys():
+			if id != my_id() and int(_peer_team[id]) == int(br.get("my_team")) and not _dead_peers.has(id):
+				mate = _get_avatar(id)
+				break
+	else:
+		for b in _bots:
+			if int(b.get("team")) == 0 and not bool(b.call("is_dead")):
+				mate = b
+				break
+	if mate != null:
+		get_tree().create_timer(2.5).timeout.connect(func() -> void:
+			if br != null and not alive:
+				br.call("spectate", mate)
+				hud_event.emit("spectate", {"name": String(mate.get("bot_name")) if mate.get("bot_name") != null else "TEAMMATE"})
+		)
+
+
+func add_armor(v: int) -> void:
+	armor = maxi(armor, v)
+	hud_event.emit("armor", {})
+	if is_networked() and mode == Mode.CLIENT:
+		_net_armor.rpc_id(1, armor)
+	elif mode == Mode.HOST:
+		_armor_srv[1] = armor
+
+
+func use_med() -> void:
+	if meds <= 0 or not alive or health >= 100:
+		return
+	meds -= 1
+	if sfx != null:
+		sfx.play("cloth", 0.0)
+	hud_event.emit("meds", {})
+	if is_networked():
+		if mode == Mode.HOST:
+			_server_heal(1, 45)
+		else:
+			_net_heal.rpc_id(1, 45)
+		return
+	health = mini(100, health + 45)
+	hud_event.emit("health", {"hp": health})
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _net_armor(v: int) -> void:
+	_armor_srv[multiplayer.get_remote_sender_id()] = v
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _net_heal(amount: int) -> void:
+	_server_heal(multiplayer.get_remote_sender_id(), amount)
+
+
+func _server_heal(id: int, amount: int) -> void:
+	if mode != Mode.HOST or not bool(_alive_srv.get(id, false)):
+		return
+	_hp[id] = mini(100, int(_hp[id]) + amount)
+	_net_health.rpc(id, int(_hp[id]), Vector3.ZERO)
+
+
+@rpc("authority", "call_local", "reliable")
+func _net_armor_set(peer: int, v: int) -> void:
+	if peer == my_id():
+		armor = v
+		hud_event.emit("armor", {})
+
+
+## LAN: the host runs the zone damage for every player.
+func br_server_zone_tick(dmg: int) -> void:
+	for id: int in roster.keys():
+		if bool(_alive_srv.get(id, false)) and bool(br.call("outside", _position_of(id))):
+			_server_apply_hit(id, id, dmg, false, "ZONE")
+
+
+## Lobby map tap: where you want to land.
+func choose_drop(p: Vector3) -> void:
+	br_drop = p
+	if mode == Mode.CLIENT:
+		_net_drop_choice.rpc_id(1, p)
+	elif mode == Mode.HOST:
+		_drop_choice[1] = p
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _net_drop_choice(p: Vector3) -> void:
+	_drop_choice[multiplayer.get_remote_sender_id()] = p
+
+
+@rpc("authority", "call_local", "reliable")
+func _net_br_start(seed_val: int, team_size: int, teams: Dictionary, team_names: Dictionary) -> void:
+	var mp := _ensure_br_map()
+	if br != null:
+		br.queue_free()
+	_br_common(mp, team_size, seed_val, true)
+	_peer_team = teams
+	for t: int in team_names.keys():
+		br.call("add_team", t, String(team_names[t]))
+	br.set("my_team", int(teams.get(my_id(), -1)))
+	br.call("begin")
+	for id: int in _avatars.keys():
+		(_avatars[id] as Node).call("set_team_color", int(teams.get(id, -2)) == int(teams.get(my_id(), -1)))
+
+
+# ---------------- loot sync (LAN) ----------------
+
+func net_loot_take(uid: String) -> void:
+	if uid != "":
+		_net_loot_take.rpc(uid)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _net_loot_take(uid: String) -> void:
+	pickups.call("remove_uid", uid)
+
+
+func net_loot_drop(id: String, pos: Vector3, ammo: int, reserve: int) -> void:
+	_loot_n += 1
+	_net_loot_drop.rpc("p%d_%d" % [my_id(), _loot_n], id, pos, ammo, reserve)
+
+
+@rpc("any_peer", "call_local", "reliable")
+func _net_loot_drop(uid: String, id: String, pos: Vector3, ammo: int, reserve: int) -> void:
+	pickups.call("add_drop", uid, id, pos, ammo, reserve)
+
+
+func host_br(team_size: int) -> String:
+	var err := host_game()
+	if err == "":
+		lan_br_size = team_size
+		mode_label = "BATTLE ROYALE  •  %s" % (["", "SOLO", "DUOS", "", "SQUADS"][team_size])
+		hud_event.emit("lobby", {})
+	return err
 
 
 func host_game() -> String:
@@ -299,6 +554,22 @@ func leave(to_menu: bool = true) -> void:
 	_respawn_t = -1.0
 	_match_over = false
 	in_lobby = false
+	if br != null:
+		br.call("stop_spectate")
+		br.queue_free()
+		br = null
+		mode_label = ""
+		spawn_points.assign(_port_spawns)
+		player.set("fall_cap", 0.0)
+		player.camera.current = true
+		weapons.call("reset_loadout", local_gun)
+		armor = 0
+		meds = 0
+	lan_br_size = 0
+	_peer_team.clear()
+	_dead_peers.clear()
+	_drop_choice.clear()
+	_armor_srv.clear()
 	if pickups != null:
 		pickups.call("clear_drops")
 	_ffa_over_t = -1.0
@@ -346,6 +617,9 @@ func _spawn_local(pos: Vector3) -> void:
 	player.velocity = Vector3.ZERO
 	# Face the centre of the map.
 	var to_c: Vector3 = -pos
+	if br != null:
+		to_c = BRMap.ORIGIN - pos
+		player.set("fall_cap", 7.0)
 	player.set("_yaw_deg", rad_to_deg(atan2(-to_c.x, -to_c.z)))
 	player.set("_pitch_deg", 0.0)
 	player.call("_apply_look_rotation")
@@ -353,11 +627,12 @@ func _spawn_local(pos: Vector3) -> void:
 	player.camera_feel.extra_drop = 0.0
 	player.camera_feel.extra_roll = 0.0
 	player.camera.current = true
-	weapons.refill()
+	if br == null:
+		weapons.refill()
 	weapons.set_alive(true)
 	_death_fx_t = -1.0
 	_protect_t = 1.5
-	if pickups != null:
+	if pickups != null and br == null:
 		pickups.call("place_world_items", spawn_points)
 	hud_event.emit("spawn", {})
 	hud_event.emit("health", {"hp": health})
@@ -379,12 +654,19 @@ func _local_die(killer: String, weapon: String, head: bool) -> void:
 	hud_event.emit("died", {"killer": killer, "weapon": weapon, "head": head})
 	if not is_networked():
 		_respawn_t = RESPAWN_TIME
+	if br != null:
+		_br_after_local_death()
 
 
 ## Practice-mode damage (from hostile bots or your own grenade).
 func damage_local(amount: int, from_pos: Vector3, attacker: String, weapon: String, head: bool, attacker_node: Node = null) -> void:
 	if not alive or is_networked() or _match_over or _protect_t > 0.0:
 		return
+	if armor > 0 and weapon != "ZONE":
+		var absorb := mini(armor, int(amount * 0.55))
+		armor -= absorb
+		amount -= absorb
+		hud_event.emit("armor", {})
 	health = maxi(0, health - amount)
 	_since_damage = 0.0
 	_on_local_hurt(from_pos)
@@ -409,6 +691,7 @@ func on_bot_killed(bot: Node, head: bool) -> void:
 	bot.set("deaths", int(bot.get("deaths")) + 1)
 	_add_feed("YOU", String(bot.get("bot_name")), String(weapons.call("short_name")), head)
 	_check_ffa_win("YOU", kills)
+	_br_check()
 
 
 func on_bot_killed_by_bot(victim: Node, killer: Node, head: bool) -> void:
@@ -416,6 +699,7 @@ func on_bot_killed_by_bot(victim: Node, killer: Node, head: bool) -> void:
 	killer.set("kills", int(killer.get("kills")) + 1)
 	_add_feed(String(killer.get("bot_name")), String(victim.get("bot_name")), String(killer.get("gun_name")), head)
 	_check_ffa_win(String(killer.get("bot_name")), int(killer.get("kills")))
+	_br_check()
 
 
 # ==============================================================================
@@ -427,7 +711,7 @@ func time_left() -> float:
 
 
 func _check_ffa_win(who: String, score: int) -> void:
-	if ffa and not _match_over and score >= KILL_LIMIT:
+	if ffa and br == null and not _match_over and score >= KILL_LIMIT:
 		_end_ffa(who)
 
 
@@ -483,7 +767,7 @@ func _process(delta: float) -> void:
 		k = 1.0 - pow(1.0 - k, 3.0)
 		player.camera_feel.extra_drop = 1.15 * k
 		player.camera_feel.extra_roll = 35.0 * k
-	if mode == Mode.PRACTICE and ffa and not in_lobby:
+	if mode == Mode.PRACTICE and ffa and not in_lobby and br == null:
 		if _match_over:
 			_ffa_over_t -= delta
 			if _ffa_over_t <= 0.0:
@@ -495,7 +779,9 @@ func _process(delta: float) -> void:
 			_end_ffa("YOU" if bool(rows[0]["me"]) else String(rows[0]["name"]))
 			return
 	if mode == Mode.PRACTICE:
-		if alive:
+		if alive and player.get("fall_cap") != null and float(player.get("fall_cap")) > 0.0 and player.is_on_floor() and _protect_t < 0.0:
+			player.set("fall_cap", 0.0)
+		if alive and br == null:
 			_since_damage += delta
 			if _since_damage > 5.0 and health < 100:
 				health = mini(100, health + int(ceil(30.0 * delta)))
@@ -637,6 +923,8 @@ func _get_avatar(id: int) -> Node3D:
 	av.gun = String(roster.get(id, {}).get("gun", "ar"))
 	add_child(av)
 	_avatars[id] = av
+	if br != null:
+		av.call("set_team_color", _peer_team.get(id, -2) == _peer_team.get(my_id(), -1))
 	return av
 
 
@@ -701,6 +989,9 @@ func _on_peer_connected(_id: int) -> void:
 
 
 func _on_peer_disconnected(id: int) -> void:
+	if br != null:
+		_dead_peers[id] = true
+		call_deferred("_br_check")
 	if _avatars.has(id):
 		(_avatars[id] as Node).queue_free()
 		_avatars.erase(id)
@@ -729,6 +1020,12 @@ func _net_hello(player_name: String, outfit_name: String = "Urban", gun: String 
 	if in_lobby:
 		_alive_srv[id] = false
 		_net_lobby.rpc_id(id, lobby_left, _lobby_len)
+		return
+	if br != null:
+		# Battle Royale already running: join as a spectator.
+		_alive_srv[id] = false
+		_dead_peers[id] = true
+		_net_br_start.rpc_id(id, _br_seed, lan_br_size, _peer_team, _br_names)
 		return
 	_alive_srv[id] = true
 	# Tell the newcomer about everyone's current life state, then spawn them.
@@ -797,13 +1094,21 @@ func _server_apply_hit(attacker: int, victim: int, dmg: int, head: bool, weapon:
 	if attacker != victim and not bool(_alive_srv.get(attacker, false)):
 		return
 	dmg = clampi(dmg, 0, 200)
+	if br != null and attacker != victim and _peer_team.get(attacker, -1) == _peer_team.get(victim, -2):
+		return
+	if br != null and weapon != "ZONE" and int(_armor_srv.get(victim, 0)) > 0:
+		var absorb := mini(int(_armor_srv[victim]), int(dmg * 0.55))
+		_armor_srv[victim] = int(_armor_srv[victim]) - absorb
+		dmg -= absorb
+		_net_armor_set.rpc(victim, int(_armor_srv[victim]))
 	var hp: int = int(_hp[victim]) - dmg
 	_hp[victim] = hp
 	_last_dmg_srv[victim] = 0.0
 	_net_health.rpc(victim, maxi(hp, 0), _position_of(attacker) + Vector3.UP * 1.5)
 	if hp <= 0:
 		_alive_srv[victim] = false
-		_respawn_srv[victim] = RESPAWN_TIME
+		if br == null:
+			_respawn_srv[victim] = RESPAWN_TIME
 		if roster.has(victim):
 			roster[victim]["deaths"] = int(roster[victim]["deaths"]) + 1
 		if attacker != victim and roster.has(attacker):
@@ -813,7 +1118,7 @@ func _server_apply_hit(attacker: int, victim: int, dmg: int, head: bool, weapon:
 		var impulse := dir.normalized() * (9.0 if weapon == "FRAG" else 5.0) + Vector3(0, 2.5, 0)
 		_net_died.rpc(victim, attacker, weapon, head, impulse)
 		_net_roster.rpc(roster)
-		if attacker != victim and roster.has(attacker) and int(roster[attacker]["kills"]) >= KILL_LIMIT:
+		if br == null and attacker != victim and roster.has(attacker) and int(roster[attacker]["kills"]) >= KILL_LIMIT:
 			_match_over = true
 			_net_match_over.rpc(String(roster[attacker]["name"]))
 			get_tree().create_timer(8.0).timeout.connect(_server_restart_match)
@@ -838,8 +1143,10 @@ func _net_died(victim: int, killer: int, weapon: String, head: bool, impulse: Ve
 	var wname: String = weapon
 	if impulse != Vector3.ZERO or killer != 0:
 		_add_feed(kname if killer != victim else vname, vname if killer != victim else "(self)", wname, head)
+	if br != null:
+		_dead_peers[victim] = true
 	if victim == my_id():
-		_local_die(kname if killer != victim else "YOURSELF", wname, head)
+		_local_die(kname if killer != victim else ("THE ZONE" if weapon == "ZONE" else "YOURSELF"), wname, head)
 	else:
 		var av := _get_avatar(victim)
 		if av != null:
@@ -849,6 +1156,8 @@ func _net_died(victim: int, killer: int, weapon: String, head: bool, impulse: Ve
 			weapons.emit_signal("hit_confirmed", true, head)
 			if sfx != null:
 				sfx.play("kill", -3.0)
+	if br != null and victim != my_id():
+		_br_check()
 
 
 @rpc("authority", "call_local", "reliable")
@@ -909,7 +1218,7 @@ func _server_tick(delta: float) -> void:
 	if _regen_t <= 0.0:
 		_regen_t = 0.5
 		for id: int in _hp.keys():
-			if bool(_alive_srv.get(id, false)) and int(_hp[id]) < 100 and float(_last_dmg_srv.get(id, 10.0)) > 5.0:
+			if br == null and bool(_alive_srv.get(id, false)) and int(_hp[id]) < 100 and float(_last_dmg_srv.get(id, 10.0)) > 5.0:
 				_hp[id] = mini(100, int(_hp[id]) + 15)
 				_net_health.rpc(id, int(_hp[id]), Vector3.ZERO)
 	# Respawn timer display for the host's own player
@@ -964,6 +1273,11 @@ func _start_local_match() -> void:
 	deaths = 0
 	kill_feed.clear()
 	hud_event.emit("lobby_end", {})
+	if br != null:
+		br.call("begin")
+		var land: Vector3 = br_drop if br_drop != Vector3.INF else spawn_points[randi() % spawn_points.size()]
+		_spawn_local(land + Vector3(0, 55, 0))
+		return
 	_spawn_local(_pick_spawn(_enemy_positions()))
 
 
@@ -975,6 +1289,9 @@ func start_now() -> void:
 
 func _server_begin() -> void:
 	in_lobby = false
+	if lan_br_size > 0:
+		_server_begin_br()
+		return
 	_net_lobby.rpc(-1.0, 0.0)
 	for id: int in roster.keys():
 		roster[id]["kills"] = 0
@@ -987,6 +1304,35 @@ func _server_begin() -> void:
 		var sp := _pick_spawn(taken)
 		taken.append(sp)
 		_net_respawned.rpc(id, sp)
+
+
+func _server_begin_br() -> void:
+	var ids: Array = roster.keys()
+	ids.sort()
+	var teams := {}
+	var names := {}
+	for i in ids.size():
+		var t: int = i / lan_br_size
+		teams[ids[i]] = t
+		if lan_br_size == 1:
+			names[t] = String(roster[ids[i]]["name"])
+		else:
+			names[t] = "SQUAD %d" % (t + 1)
+	_net_lobby.rpc(-1.0, 0.0)
+	_br_seed = randi()
+	_br_names = names
+	_net_br_start.rpc(_br_seed, lan_br_size, teams, names)
+	var mp := _ensure_br_map()
+	var drops: Array = mp.get("drop_spots")
+	for id: int in ids:
+		roster[id]["kills"] = 0
+		roster[id]["deaths"] = 0
+		_hp[id] = 100
+		_alive_srv[id] = true
+		_armor_srv[id] = 0
+		var land: Vector3 = _drop_choice.get(id, drops[(int(teams[id]) * 5 + randi() % 3) % drops.size()])
+		_net_respawned.rpc(id, land + Vector3(randf_range(-3, 3), 55, randf_range(-3, 3)))
+	_net_roster.rpc(roster)
 
 
 @rpc("authority", "call_local", "reliable")

@@ -125,6 +125,20 @@ func _setup_menu() -> void:
 		if ffa:
 			touch_hud.toast("FREE-FOR-ALL  •  First to %d kills wins" % MatchScript.KILL_LIMIT, 4.0)
 	)
+	menu.br_requested.connect(func(d: int, ts: int) -> void:
+		game.local_name = menu.player_name()
+		_enter_game()
+		game.start_br(d, ts)
+	)
+	menu.host_br_requested.connect(func(ts: int) -> void:
+		game.local_name = menu.player_name()
+		var err: String = game.host_br(ts)
+		if err != "":
+			menu.set_status(err)
+			return
+		_enter_game()
+		touch_hud.toast("HOSTING BATTLE ROYALE  •  Friends join: %s" % game.host_ip, 8.0)
+	)
 	menu.host_requested.connect(func() -> void:
 		game.local_name = menu.player_name()
 		var err := game.host_game()
@@ -176,6 +190,12 @@ func _autostart() -> void:
 		elif a == "--ffa":
 			_enter_game()
 			game.start_practice(1, 7, true)
+		elif a.begins_with("--br="):
+			_enter_game()
+			game.start_br(1, int(a.substr(5)))
+		elif a.begins_with("--hostbr="):
+			game.host_br(int(a.substr(9)))
+			_enter_game()
 		elif a == "--host":
 			game.host_game()
 			_enter_game()
@@ -682,6 +702,7 @@ class PlayerController extends CharacterBody3D:
 	var sprint_blocked: bool = false
 	## No movement / look input (menus, death).
 	var frozen: bool = false
+	var fall_cap: float = 0.0   # >0 while parachuting (Battle Royale drop)
 	## Lower look speed while scoped in.
 	var scope_sens_mult: float = 1.0
 
@@ -949,6 +970,8 @@ class PlayerController extends CharacterBody3D:
 
 	func _process_air(delta: float) -> void:
 		velocity.y -= move_config.gravity * delta
+		if fall_cap > 0.0:
+			velocity.y = maxf(velocity.y, -fall_cap)
 		var wish_dir := _get_wish_direction()
 		if wish_dir.length_squared() > 0.01:
 			var horiz := Vector3(velocity.x, 0.0, velocity.z)
@@ -2338,6 +2361,8 @@ class TouchHUD extends CanvasLayer:
 					_net_label.text = "HOST %s  •  %d players" % [game.host_ip, game.roster.size()]
 				MatchScript.Mode.CLIENT:
 					_net_label.text = "LAN  •  %d players" % game.roster.size()
+				MatchScript.Mode.PRACTICE when game.br != null:
+					_net_label.text = "BATTLE ROYALE  •  %d TEAMS LEFT  •  %d KILLS" % [int(game.br.teams_alive()), game.kills]
 				MatchScript.Mode.PRACTICE when game.ffa:
 					var tl: float = game.time_left()
 					var rows: Array = game.scoreboard()

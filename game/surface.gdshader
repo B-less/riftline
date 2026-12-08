@@ -194,6 +194,44 @@ void fragment() {
 		// Wood: stretched grain.
 		float grain = tri_tex(noise_fine, p * vec3(0.12, 1.0, 1.0), tw, s * 6.0);
 		col *= mix(0.72, 1.12, grain);
+	} else if (surface_type == 5) {
+		// Terrain: grass with dry patches, dirt and small clumps.
+		if (top) {
+			float dry = smoothstep(0.45, 0.7, macro);
+			vec3 grass = mix(base_color, base_color_b, dry);
+			float dirt = smoothstep(0.62, 0.74, tri_tex(noise_macro, p + vec3(19.0, 0.0, 7.0), tw, s * 0.6));
+			grass = mix(grass, dirt_color * 1.9, dirt * 0.85);
+			float clump = smoothstep(0.55, 0.8, fine);
+			col = grass * mix(0.78, 1.12, fine) * mix(1.0, 0.82, clump * (1.0 - dirt));
+			rough = 0.95;
+			bump = bump_strength * 1.4;
+		}
+	} else if (surface_type == 6) {
+		// Brick: running bond with mortar joints on walls.
+		if (vertical) {
+			vec2 uv = abs(n.x) > abs(n.z) ? p.zy : p.xy;
+			float row = floor(uv.y / 0.075);
+			float off = mod(row, 2.0) * 0.5;
+			vec2 f = vec2(fract(uv.x / 0.22 + off), fract(uv.y / 0.075));
+			float mortar = 1.0 - smoothstep(0.04, 0.09, min(min(f.x, 1.0 - f.x) * 2.9, min(f.y, 1.0 - f.y)));
+			float brick_tone = fract(sin(dot(vec2(floor(uv.x / 0.22 + off), row), vec2(12.9898, 78.233))) * 43758.5453);
+			vec3 bc = mix(base_color, base_color_b, brick_tone) * mix(0.85, 1.1, fine);
+			col = mix(bc, wear_color, mortar);
+			nb = normalize(nb + n * 0.0 - vec3(0.0, mortar * 0.15, 0.0));
+			rough = mix(0.9, 0.97, mortar);
+		}
+	} else if (surface_type == 7) {
+		// Plaster / stucco: soft blotches and peeling to brick near the ground.
+		col *= mix(0.9, 1.05, mid);
+		float peel = smoothstep(0.66, 0.72, macro) * step(0.5, fine);
+		col = mix(col, wear_color * mix(0.8, 1.1, fine), peel * 0.8);
+		bump = bump_strength * 0.6;
+	} else if (surface_type == 8) {
+		// Roof tiles / sheet roofing: rows across the slope.
+		float rows = fract(p.z / 0.32 + p.x * 0.0);
+		float ridge = smoothstep(0.0, 0.2, rows) * (1.0 - smoothstep(0.75, 1.0, rows));
+		col *= mix(0.7, 1.05, ridge) * mix(0.88, 1.06, fine);
+		rough = 0.85;
 	}
 
 	// Rust: blotches, vertical run-off streaks, more at edges and near the ground.

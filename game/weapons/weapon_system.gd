@@ -209,6 +209,13 @@ func setup(p_player: Node3D, p_camera: Camera3D, p_world: Node, p_fx: Node, p_sf
 
 
 func _make_weapon(id: String) -> Dictionary:
+	if id == "":
+		# Empty primary slot (Battle Royale start): a hidden placeholder that SWAP skips.
+		var ph := _make_weapon("pistol")
+		ph["empty"] = true
+		ph["ammo"] = 0
+		ph["reserve"] = 0
+		return ph
 	var def: Dictionary
 	var model: Dictionary
 	var clips: Dictionary
@@ -269,9 +276,35 @@ func set_primary(id: String) -> void:
 	_select(0, true)
 
 
+## Battle Royale start: pistol and knife only, little ammo, no grenades.
+func set_br_loadout() -> void:
+	_cancel_action()
+	loadout = ["", "pistol", "knife"]
+	_build_weapons()
+	weapons[1]["ammo"] = 12
+	weapons[1]["reserve"] = 24
+	grenades_left = 0
+	set_camo(camo)
+	_select(1, true)
+	grenades_changed.emit(grenades_left)
+
+
+## Back to the normal loadout after Battle Royale.
+func reset_loadout(primary: String) -> void:
+	if loadout[0] == primary and loadout[1] == "pistol":
+		return
+	_cancel_action()
+	loadout = [primary, "pistol", "knife"]
+	_build_weapons()
+	set_camo(camo)
+	refill()
+	_select(0, true)
+
+
 ## Swap the primary for a gun picked up off the floor. Returns the old one.
 func pick_up(id: String, ammo: int, reserve: int) -> Dictionary:
 	var old := {"id": loadout[0], "ammo": int(weapons[0]["ammo"]), "reserve": int(weapons[0]["reserve"])}
+	var was_empty := bool(weapons[0].get("empty", false))
 	_cancel_action()
 	loadout[0] = id
 	(weapons[0]["model"]["root"] as Node3D).queue_free()
@@ -280,6 +313,8 @@ func pick_up(id: String, ammo: int, reserve: int) -> Dictionary:
 	weapons[0]["reserve"] = reserve
 	set_camo(camo)
 	_select(0, false)
+	if was_empty:
+		old["id"] = ""
 	return old
 
 
@@ -342,6 +377,8 @@ func request_swap() -> void:
 	if action_kind in ["holster"]:
 		return
 	_pending_swap = (cur + 1) % weapons.size()
+	if bool(weapons[_pending_swap].get("empty", false)):
+		_pending_swap = (_pending_swap + 1) % weapons.size()
 	_cancel_action()
 	_play(current()["clips"]["holster"], "holster")
 
@@ -581,6 +618,8 @@ func _play_sound(sound: String, vol: float = 0.0) -> void:
 
 
 func _select(idx: int, instant: bool) -> void:
+	if bool(weapons[idx].get("empty", false)):
+		idx = (idx + 1) % weapons.size()
 	for i in weapons.size():
 		(weapons[i]["model"]["root"] as Node3D).visible = i == idx
 	cur = idx

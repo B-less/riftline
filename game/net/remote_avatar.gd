@@ -133,6 +133,16 @@ func take_hit(damage: int, head_mult: float, _pos: Vector3, _normal: Vector3, sh
 	return {"damage": dmg, "headshot": head, "killed": false, "surface": "flesh"}
 
 
+var is_mate := false
+
+
+## Battle Royale: teammates get a blue name tag (and show on the radar).
+func set_team_color(mate: bool) -> void:
+	is_mate = mate
+	if _tag != null:
+		_tag.modulate = Color(0.45, 0.75, 1.0) if mate else Color(1.0, 0.45, 0.4)
+
+
 func set_gun(id: String) -> void:
 	gun = id
 	if soldier == null:

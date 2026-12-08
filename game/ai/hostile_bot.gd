@@ -17,6 +17,7 @@ var sfx: Node
 var world: Node
 var spawn_points: Array[Vector3] = []
 var ffa: bool = false           # Free-for-all: also fights the other bots
+var team: int = -1              # Battle Royale team (0 = your team); -1 = everyone is an enemy
 var kills: int = 0
 var deaths: int = 0
 var gun_name: String = "RIFLE"
@@ -91,7 +92,7 @@ func _ready() -> void:
 	tag.font_size = 26
 	tag.pixel_size = 0.004
 	tag.outline_size = 6
-	tag.modulate = Color(1.0, 0.45, 0.4)
+	tag.modulate = Color(0.45, 0.75, 1.0) if team == 0 else Color(1.0, 0.45, 0.4)
 	add_child(tag)
 	_agent = NavigationAgent3D.new()
 	_agent.path_desired_distance = 0.8
@@ -131,8 +132,17 @@ func _build_flash() -> void:
 # Damage
 # ------------------------------------------------------------------------------
 
+func _br() -> Node:
+	return match_node.get("br") if match_node != null else null
+
+
+## Teammates of the local player can't be hurt by them.
+func is_friend() -> bool:
+	return team == 0 and _br() != null
+
+
 func take_hit(damage: int, head_mult: float, pos: Vector3, normal: Vector3, shape: int) -> Dictionary:
-	if state == AIState.DEAD:
+	if state == AIState.DEAD or is_friend():
 		return {"damage": 0, "headshot": false, "killed": false, "surface": "flesh"}
 	var head := shape == 1
 	var dmg := int(round(damage * (head_mult if head else 1.0)))
@@ -174,8 +184,18 @@ func take_bot_hit(damage: int, attacker: Node3D, head: bool) -> void:
 		soldier.hit_react(head)
 
 
-func take_explosion(damage: int, from: Vector3) -> void:
+func take_zone_damage(d: int) -> void:
 	if state == AIState.DEAD:
+		return
+	health -= d
+	if health <= 0:
+		_die(Vector3(0, 2, 0), "torso")
+		if match_node != null:
+			match_node.call("on_bot_zone_death", self)
+
+
+func take_explosion(damage: int, from: Vector3) -> void:
+	if state == AIState.DEAD or is_friend():
 		return
 	health -= damage
 	if health <= 0:
@@ -269,7 +289,7 @@ func _sense_target() -> bool:
 		cands.append_array(match_node.get("_bots") as Array)
 	for c in cands:
 		var t := c as Node3D
-		if t == self or not _alive(t):
+		if t == self or not _alive(t) or _same_team(t):
 			continue
 		var d := global_position.distance_to(t.global_position)
 		if d < bd and _can_see(t):
@@ -279,6 +299,14 @@ func _sense_target() -> bool:
 		_target = best
 		return true
 	return false
+
+
+func _same_team(t: Node3D) -> bool:
+	if team < 0:
+		return false
+	if t == player:
+		return team == 0
+	return int(t.get("team")) == team
 
 
 func _can_see(t: Node3D) -> bool:
@@ -301,6 +329,19 @@ func _can_see(t: Node3D) -> bool:
 func _pick_patrol_target() -> void:
 	if spawn_points.is_empty():
 		return
+	var br := _br()
+	if br != null:
+		if team == 0 and _player_alive():
+			# Teammates stay close to you.
+			_patrol_target = player.global_position + Vector3(_rng.randf_range(-7, 7), 0, _rng.randf_range(-7, 7))
+		elif bool(br.get("started")) and _rng.randf() < 0.7:
+			_patrol_target = br.call("safe_point", _rng)
+		else:
+			_patrol_target = spawn_points[_rng.randi() % spawn_points.size()] + Vector3(_rng.randf_range(-6, 6), 0, _rng.randf_range(-6, 6))
+		_patrol_target = NavigationServer3D.map_get_closest_point(get_world_3d().navigation_map, _patrol_target)
+		if _agent != null:
+			_agent.target_position = _patrol_target
+		return
 	if player != null and _rng.randf() < (0.3 if ffa else 0.55):
 		# Hunt: head for the player's rough area (they don't know exactly where).
 		var p: Vector3 = player.global_position
@@ -322,7 +363,7 @@ func _physics_process(delta: float) -> void:
 	_flash.visible = _flash_t < 0.04
 	if state == AIState.DEAD:
 		_respawn_t -= delta
-		if _respawn_t <= 0.0 and not _match_frozen():
+		if _respawn_t <= 0.0 and not _match_frozen() and _br() == null:
 			_respawn()
 		return
 	if _match_frozen():
@@ -365,6 +406,8 @@ func _physics_process(delta: float) -> void:
 		_stuck_from = global_position
 	if _repath_t <= 0.0 and state == AIState.PATROL:
 		_repath_t = 3.0
+		if team == 0 and _br() != null:
+			_pick_patrol_target()
 		_agent.target_position = _patrol_target
 
 	var move_target := Vector3.ZERO
@@ -428,6 +471,13 @@ func _physics_process(delta: float) -> void:
 		rotation.y = lerp_angle(rotation.y, target_yaw, 1.0 - exp(-10.0 * delta))
 
 	var spd := Vector2(velocity.x, velocity.z).length()
+	# Far away bots skip skeletal animation (big map performance).
+	if player != null and not bool(soldier.get("ragdolled")):
+		var near := global_position.distance_squared_to(player.global_position) < 100.0 * 100.0
+		var tree_node: AnimationTree = soldier.get("tree")
+		if tree_node != null and tree_node.active != near:
+			tree_node.active = near
+		soldier.visible = near
 	soldier.set("aim_pitch", _aim_pitch)
 	soldier.set_motion(spd, 0.0, 0.0 if is_on_floor() else 1.0, 1.0 if state == AIState.ENGAGE else 0.6)
 

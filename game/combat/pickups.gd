@@ -26,6 +26,7 @@ var _placed := false
 var _scan_t := 0.0
 var _ring_mat: StandardMaterial3D
 var _crate_mat: StandardMaterial3D
+var _uid_n := 0
 
 signal picked(text: String)
 
@@ -80,6 +81,15 @@ func _floor_at(p: Vector3) -> Vector3:
 func drop_gun(id: String, pos: Vector3, ammo: int, reserve: int) -> void:
 	if not Catalog.GUNS.has(id) or id == "pistol":
 		return
+	if game != null and bool(game.call("is_networked")):
+		game.call("net_loot_drop", id, pos, ammo, reserve)
+		return
+	add_drop("", id, pos, ammo, reserve)
+
+
+## Creates a dropped gun (uid from the network, or "" for a local one).
+func add_drop(uid: String, id: String, pos: Vector3, ammo: int, reserve: int) -> void:
+	_next_uid = uid
 	var p := _floor_at(pos)
 	if p == Vector3.INF:
 		p = Vector3(pos.x, maxf(pos.y, 0.0), pos.z)
@@ -125,10 +135,13 @@ func _add_gun(id: String, pos: Vector3, ammo: int, reserve: int, life: float, ho
 	tag.visible = false
 	root.add_child(tag)
 	items.append({"node": root, "kind": "gun", "id": id, "ammo": ammo, "reserve": reserve,
-		"life": life, "home": pos if home else Vector3.INF, "respawn": -1.0, "tag": tag, "holder": holder})
+		"life": life, "home": pos if home else Vector3.INF, "respawn": -1.0, "tag": tag, "holder": holder,
+		"uid": _next_uid if _next_uid != "" else "g%d" % _uid_n})
+	_uid_n += 1
+	_next_uid = ""
 
 
-func _add_crate(pos: Vector3) -> void:
+func _add_crate(pos: Vector3, home: bool = true) -> void:
 	var root := Node3D.new()
 	add_child(root)
 	root.global_position = pos
@@ -157,10 +170,27 @@ func _add_crate(pos: Vector3) -> void:
 	tag.visible = false
 	root.add_child(tag)
 	items.append({"node": root, "kind": "ammo", "id": "", "ammo": 0, "reserve": 0,
-		"life": -1.0, "home": pos, "respawn": -1.0, "tag": tag})
+		"life": -1.0, "home": pos if home else Vector3.INF, "respawn": -1.0, "tag": tag,
+		"uid": _next_uid if _next_uid != "" else "a%d" % _uid_n})
+	_uid_n += 1
+	_next_uid = ""
 
 
-func _remove(it: Dictionary) -> void:
+var _next_uid := ""
+
+
+func remove_uid(uid: String) -> void:
+	for it in items:
+		if String(it.get("uid", "")) == uid and float(it["respawn"]) <= 0.0:
+			_remove(it, false)
+			return
+
+
+func _remove(it: Dictionary, broadcast: bool = true) -> void:
+	if broadcast and game != null and bool(game.call("is_networked")):
+		game.call("net_loot_take", String(it.get("uid", "")))
+	if focus == it:
+		focus = {}
 	if it["home"] != Vector3.INF:
 		# Fixed spot: hide and come back later.
 		(it["node"] as Node3D).visible = false
@@ -236,6 +266,28 @@ func _scan() -> void:
 				picked.emit("AMMO REFILLED")
 				_remove(it)
 			continue
+		if it["kind"] == "armor":
+			if int(it["ammo"]) > int(game.get("armor")):
+				game.call("add_armor", int(it["ammo"]))
+				picked.emit("ARMOR LV%d" % (1 if int(it["ammo"]) <= 50 else 2))
+				if sfx != null:
+					sfx.play("cloth", -1.0)
+				_remove(it)
+			continue
+		if it["kind"] == "med":
+			if int(game.get("meds")) < 5:
+				game.set("meds", int(game.get("meds")) + 1)
+				game.hud_event.emit("meds", {})
+				picked.emit("+1 MED KIT")
+				_remove(it)
+			continue
+		if it["kind"] == "nade":
+			if int(weapons.get("grenades_left")) < 3:
+				weapons.set("grenades_left", int(weapons.get("grenades_left")) + 1)
+				weapons.emit_signal("grenades_changed", int(weapons.get("grenades_left")))
+				picked.emit("+1 GRENADE")
+				_remove(it)
+			continue
 		var held := weapons.get("loadout") as Array[String]
 		var slot := held.find(String(it["id"]))
 		if slot >= 0:
@@ -296,3 +348,98 @@ func drop_local_primary() -> void:
 		return
 	var w: Dictionary = ws[0]
 	drop_gun(String((weapons.get("loadout") as Array[String])[0]), player.global_position, int(w["ammo"]), int(w["reserve"]))
+
+
+# ------------------------------------------------------------------------------
+# Battle Royale loot
+# ------------------------------------------------------------------------------
+
+## Scatters loot over the island from a seed (identical on every LAN machine).
+func place_br_loot(spots: Array[Vector3], seed_val: int) -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = seed_val
+	var guns := ["ar", "ak", "smg", "vx5", "pump", "ks12", "sniper", "dmr", "ar", "ak", "smg", "vx5"]
+	var n := 0
+	for spot in spots:
+		var count := 1 if rng.randf() < 0.6 else 2
+		for k in count:
+			var p := spot + Vector3(rng.randf_range(-0.8, 0.8) + k * 1.1, 0.0, rng.randf_range(-0.8, 0.8))
+			var r := rng.randf()
+			_next_uid = "br%d" % n
+			n += 1
+			if r < 0.42:
+				var id: String = guns[rng.randi() % guns.size()]
+				var d: Dictionary = Catalog.GUNS[id]
+				_add_gun(id, p, int(d["mag"]), int(d["mag"]), -1.0, false)
+			elif r < 0.6:
+				_add_crate(p, false)
+			elif r < 0.75:
+				_add_misc("armor", p, 100 if rng.randf() < 0.35 else 50)
+			elif r < 0.92:
+				_add_misc("med", p, 0)
+			else:
+				_add_misc("nade", p, 0)
+
+
+func _add_misc(kind: String, pos: Vector3, value: int) -> void:
+	var root := Node3D.new()
+	add_child(root)
+	root.global_position = pos
+	var mi := MeshInstance3D.new()
+	var mat := StandardMaterial3D.new()
+	var label := ""
+	var lc := Color.WHITE
+	match kind:
+		"armor":
+			var bm := BoxMesh.new()
+			bm.size = Vector3(0.45, 0.12, 0.55)
+			mi.mesh = bm
+			mat.albedo_color = Color(0.2, 0.3, 0.5) if value > 50 else Color(0.32, 0.36, 0.26)
+			label = "ARMOR LV%d" % (2 if value > 50 else 1)
+			lc = Color(0.5, 0.75, 1.0)
+		"med":
+			var bm2 := BoxMesh.new()
+			bm2.size = Vector3(0.36, 0.2, 0.26)
+			mi.mesh = bm2
+			mat.albedo_color = Color(0.92, 0.92, 0.9)
+			var cross := MeshInstance3D.new()
+			var cm := BoxMesh.new()
+			cm.size = Vector3(0.2, 0.01, 0.06)
+			cross.mesh = cm
+			var cmat := StandardMaterial3D.new()
+			cmat.albedo_color = Color(0.85, 0.1, 0.1)
+			cross.material_override = cmat
+			cross.position.y = 0.21
+			root.add_child(cross)
+			var cross2 := cross.duplicate() as MeshInstance3D
+			cross2.rotation.y = PI * 0.5
+			root.add_child(cross2)
+			label = "MED KIT"
+			lc = Color(1.0, 0.6, 0.6)
+		_:
+			var sm := SphereMesh.new()
+			sm.radius = 0.08
+			sm.height = 0.16
+			mi.mesh = sm
+			mat.albedo_color = Color(0.25, 0.32, 0.2)
+			label = "GRENADE"
+			lc = Color(0.75, 0.9, 0.55)
+	mat.roughness = 0.8
+	mi.material_override = mat
+	mi.position.y = 0.1
+	root.add_child(mi)
+	var tag := Label3D.new()
+	tag.text = label
+	tag.position = Vector3(0, 0.55, 0)
+	tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	tag.font_size = 22
+	tag.pixel_size = 0.004
+	tag.outline_size = 6
+	tag.modulate = lc
+	tag.visible = false
+	root.add_child(tag)
+	items.append({"node": root, "kind": kind, "id": "", "ammo": value, "reserve": 0,
+		"life": -1.0, "home": Vector3.INF, "respawn": -1.0, "tag": tag,
+		"uid": _next_uid if _next_uid != "" else "m%d" % _uid_n})
+	_uid_n += 1
+	_next_uid = ""
