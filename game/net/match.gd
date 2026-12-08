@@ -1,0 +1,694 @@
+extends Node
+## Runs a game session.
+##   PRACTICE - solo against hostile bots (health, deaths, respawns handled locally)
+##   HOST     - LAN free-for-all server (this phone also plays)
+##   CLIENT   - joined someone else's LAN game
+## Each player simulates their own movement and shooting (responsive on LAN) and
+## streams their state at 20 Hz. The host owns health, kills, scores and respawns.
+
+const HostileBot := preload("res://game/ai/hostile_bot.gd")
+const RemoteAvatar := preload("res://game/net/remote_avatar.gd")
+const Discovery := preload("res://game/net/lan_discovery.gd")
+
+const PORT := 24570
+const MAX_PLAYERS := 16
+const KILL_LIMIT := 20
+const RESPAWN_TIME := 3.5
+const WEAPON_NAMES := ["VK-7", "MX-9", "P-45", "KNIFE", "FRAG"]
+const GRENADE_ID := 4
+const GRENADE_RADIUS := 6.5
+const BOT_NAMES := ["BOT ALPHA", "BOT BRAVO", "BOT CHARLIE", "BOT DELTA", "BOT ECHO", "BOT FOXTROT", "BOT GOLF", "BOT HOTEL"]
+
+enum Mode { MENU, PRACTICE, HOST, CLIENT }
+
+signal hud_event(kind: String, data: Dictionary)
+signal mode_changed(mode: int)
+
+var mode: int = Mode.MENU
+var world: Node
+var player  # PlayerController
+var weapons: Node
+var fx: Node
+var sfx: Node
+var grenades: Node
+var discovery: Node
+
+var local_name: String = "Player"
+var health: int = 100
+var alive: bool = false
+var kills: int = 0
+var deaths: int = 0
+var kill_feed: Array[Dictionary] = []
+var roster: Dictionary = {}   # peer -> {"name", "kills", "deaths"}
+var host_ip: String = ""
+
+var spawn_points: Array[Vector3] = [
+	Vector3(0, 0.1, 4), Vector3(-30, 0.1, -30), Vector3(30, 0.1, -20), Vector3(-40, 0.1, 42),
+	Vector3(35, 0.1, 47), Vector3(-20, 0.1, 25), Vector3(46, 0.1, -46), Vector3(-46, 0.1, -10),
+	Vector3(8, 0.1, -40), Vector3(-8, 0.1, -46), Vector3(45, 0.1, 10), Vector3(-34, 0.1, 10),
+]
+
+var _bots: Array = []
+var _avatars: Dictionary = {}   # peer -> RemoteAvatar
+var _respawn_t: float = -1.0
+var _since_damage: float = 10.0
+var _send_t: float = 0.0
+var _grenade_counter: int = 0
+var _restock_t: float = 0.0
+# Host-only state
+var _hp: Dictionary = {}
+var _alive_srv: Dictionary = {}
+var _respawn_srv: Dictionary = {}
+var _last_dmg_srv: Dictionary = {}
+var _regen_t: float = 0.0
+var _match_over: bool = false
+var _death_fx_t: float = -1.0
+
+
+func setup() -> void:
+	discovery = Discovery.new()
+	discovery.name = "Discovery"
+	add_child(discovery)
+	multiplayer.peer_connected.connect(_on_peer_connected)
+	multiplayer.peer_disconnected.connect(_on_peer_disconnected)
+	multiplayer.connected_to_server.connect(_on_connected)
+	multiplayer.connection_failed.connect(_on_connection_failed)
+	multiplayer.server_disconnected.connect(_on_server_disconnected)
+	weapons.grenade_thrown.connect(_on_local_grenade)
+	weapons.fired.connect(_on_local_fired)
+	grenades.exploded.connect(_on_grenade_exploded)
+
+
+func my_id() -> int:
+	return multiplayer.get_unique_id() if is_networked() else 1
+
+
+func is_networked() -> bool:
+	return mode == Mode.HOST or mode == Mode.CLIENT
+
+
+func is_local_alive() -> bool:
+	return alive
+
+
+# ==============================================================================
+# STARTING / LEAVING
+# ==============================================================================
+
+func start_practice(difficulty: int, bot_count: int) -> void:
+	leave(false)
+	mode = Mode.PRACTICE
+	kills = 0
+	deaths = 0
+	var react: Array[float] = [0.75, 0.45, 0.25]
+	var acc: Array[float] = [0.18, 0.3, 0.45]
+	for i in bot_count:
+		var b := HostileBot.new()
+		b.name = "Bot%d" % i
+		b.bot_name = BOT_NAMES[i % BOT_NAMES.size()]
+		b.match_node = self
+		b.player = player
+		b.fx = fx
+		b.sfx = sfx
+		b.world = world
+		b.spawn_points = spawn_points
+		b.reaction_time = react[difficulty]
+		b.accuracy = acc[difficulty]
+		add_child(b)
+		b.global_position = spawn_points[(i * 5 + 3) % spawn_points.size()] + Vector3(randf_range(-1.5, 1.5), 0, randf_range(-1.5, 1.5))
+		_bots.append(b)
+	_spawn_local(_pick_spawn([]))
+	mode_changed.emit(mode)
+
+
+func host_game() -> String:
+	leave(false)
+	var peer := ENetMultiplayerPeer.new()
+	var err := peer.create_server(PORT, MAX_PLAYERS - 1)
+	if err != OK:
+		return "Could not host (error %d). Is another game already running?" % err
+	multiplayer.multiplayer_peer = peer
+	mode = Mode.HOST
+	_match_over = false
+	roster = {1: {"name": local_name, "kills": 0, "deaths": 0}}
+	_hp = {1: 100}
+	_alive_srv = {1: true}
+	var ips := Discovery.local_ips()
+	host_ip = ips[0] if not ips.is_empty() else "?"
+	discovery.start_broadcast(func() -> Array: return [local_name, roster.size(), PORT])
+	_spawn_local(_pick_spawn([]))
+	mode_changed.emit(mode)
+	hud_event.emit("roster", {})
+	return ""
+
+
+func join_game(ip: String) -> String:
+	leave(false)
+	var peer := ENetMultiplayerPeer.new()
+	var err := peer.create_client(ip.strip_edges(), PORT)
+	if err != OK:
+		return "Could not connect (error %d)" % err
+	multiplayer.multiplayer_peer = peer
+	mode = Mode.CLIENT
+	host_ip = ip
+	mode_changed.emit(mode)
+	hud_event.emit("status", {"text": "Connecting to %s..." % ip})
+	return ""
+
+
+func leave(to_menu: bool = true) -> void:
+	for b in _bots:
+		if is_instance_valid(b):
+			(b as Node).queue_free()
+	_bots.clear()
+	for id: int in _avatars.keys():
+		(_avatars[id] as Node).queue_free()
+	_avatars.clear()
+	if multiplayer.multiplayer_peer != null and not (multiplayer.multiplayer_peer is OfflineMultiplayerPeer):
+		multiplayer.multiplayer_peer.close()
+	multiplayer.multiplayer_peer = OfflineMultiplayerPeer.new()
+	discovery.stop()
+	roster.clear()
+	kill_feed.clear()
+	_respawn_srv.clear()
+	alive = false
+	_respawn_t = -1.0
+	if to_menu:
+		mode = Mode.MENU
+		player.set("frozen", true)
+		weapons.set_alive(false)
+		mode_changed.emit(mode)
+
+
+# ==============================================================================
+# LOCAL PLAYER LIFE CYCLE
+# ==============================================================================
+
+func _pick_spawn(avoid: Array) -> Vector3:
+	var best := spawn_points[randi() % spawn_points.size()]
+	var best_score := -1.0
+	for sp in spawn_points:
+		var nearest := 999.0
+		for a: Vector3 in avoid:
+			nearest = minf(nearest, sp.distance_to(a))
+		var score := nearest + randf() * 8.0
+		if score > best_score:
+			best_score = score
+			best = sp
+	return best
+
+
+func _enemy_positions() -> Array:
+	var out: Array = []
+	for b in _bots:
+		out.append((b as Node3D).global_position)
+	for id: int in _avatars.keys():
+		out.append((_avatars[id] as Node3D).global_position)
+	return out
+
+
+func _spawn_local(pos: Vector3) -> void:
+	alive = true
+	health = 100
+	_since_damage = 10.0
+	_respawn_t = -1.0
+	player.global_position = pos
+	player.velocity = Vector3.ZERO
+	# Face the centre of the map.
+	var to_c: Vector3 = -pos
+	player.set("_yaw_deg", rad_to_deg(atan2(-to_c.x, -to_c.z)))
+	player.set("_pitch_deg", 0.0)
+	player.call("_apply_look_rotation")
+	player.set("frozen", false)
+	player.camera_feel.extra_drop = 0.0
+	player.camera_feel.extra_roll = 0.0
+	player.camera.current = true
+	weapons.refill()
+	weapons.set_alive(true)
+	_death_fx_t = -1.0
+	hud_event.emit("spawn", {})
+	hud_event.emit("health", {"hp": health})
+
+
+func _local_die(killer: String, weapon: String, head: bool) -> void:
+	if not alive:
+		return
+	alive = false
+	health = 0
+	deaths += 1
+	player.set("frozen", true)
+	weapons.set_alive(false)
+	_death_fx_t = 0.0
+	if sfx != null:
+		sfx.play("death", -2.0)
+	hud_event.emit("health", {"hp": 0})
+	hud_event.emit("died", {"killer": killer, "weapon": weapon, "head": head})
+	if not is_networked():
+		_respawn_t = RESPAWN_TIME
+
+
+## Practice-mode damage (from hostile bots or your own grenade).
+func damage_local(amount: int, from_pos: Vector3, attacker: String, weapon: String, head: bool) -> void:
+	if not alive or is_networked():
+		return
+	health = maxi(0, health - amount)
+	_since_damage = 0.0
+	_on_local_hurt(from_pos)
+	if health <= 0:
+		_add_feed(attacker, "YOU", weapon, head)
+		_local_die(attacker, weapon, head)
+
+
+func _on_local_hurt(from_pos: Vector3) -> void:
+	if sfx != null:
+		sfx.play("hurt", -4.0, 0.1)
+	player.camera_feel.add_recoil_kick(randf_range(-1.5, 1.5), randf_range(-1.5, 1.5), randf_range(-2.0, 2.0))
+	hud_event.emit("health", {"hp": health})
+	hud_event.emit("damage", {"from": from_pos})
+
+
+func on_bot_killed(bot: Node, head: bool) -> void:
+	kills += 1
+	_add_feed("YOU", String(bot.get("bot_name")), WEAPON_NAMES[weapons.get("cur")], head)
+
+
+func _add_feed(killer: String, victim: String, weapon: String, head: bool) -> void:
+	kill_feed.append({"killer": killer, "victim": victim, "weapon": weapon, "head": head, "t": 0.0})
+	if kill_feed.size() > 5:
+		kill_feed.pop_front()
+	hud_event.emit("feed", {})
+
+
+func _process(delta: float) -> void:
+	for e in kill_feed:
+		e["t"] = float(e["t"]) + delta
+	# Death camera: drop and roll.
+	if _death_fx_t >= 0.0:
+		_death_fx_t += delta
+		var k := clampf(_death_fx_t / 0.6, 0.0, 1.0)
+		k = 1.0 - pow(1.0 - k, 3.0)
+		player.camera_feel.extra_drop = 1.15 * k
+		player.camera_feel.extra_roll = 35.0 * k
+	if mode == Mode.PRACTICE:
+		if alive:
+			_since_damage += delta
+			if _since_damage > 5.0 and health < 100:
+				health = mini(100, health + int(ceil(30.0 * delta)))
+				hud_event.emit("health", {"hp": health})
+			if weapons.get("grenades_left") < 2:
+				_restock_t += delta
+				if _restock_t > 20.0:
+					_restock_t = 0.0
+					weapons.set("grenades_left", int(weapons.get("grenades_left")) + 1)
+					weapons.emit_signal("grenades_changed", int(weapons.get("grenades_left")))
+		elif _respawn_t > 0.0:
+			_respawn_t -= delta
+			hud_event.emit("respawn_timer", {"t": _respawn_t})
+			if _respawn_t <= 0.0:
+				_spawn_local(_pick_spawn(_enemy_positions()))
+	if is_networked():
+		_send_t -= delta
+		if _send_t <= 0.0 and alive:
+			_send_t = 0.05
+			_send_state()
+		if mode == Mode.HOST:
+			_server_tick(delta)
+
+
+# ==============================================================================
+# GRENADES
+# ==============================================================================
+
+func _on_local_grenade(from: Vector3, velocity: Vector3) -> void:
+	_grenade_counter += 1
+	var id := my_id() * 1000 + (_grenade_counter % 1000)
+	grenades.throw(from, velocity, my_id(), true, id)
+	if is_networked():
+		_net_grenade_thrown.rpc(id, from, velocity)
+
+
+func _on_grenade_exploded(pos: Vector3, owner_id: int, is_local: bool, grenade_id: int) -> void:
+	if not is_local:
+		return
+	if is_networked():
+		_net_grenade_exploded.rpc(grenade_id, pos)
+	var space: PhysicsDirectSpaceState3D = world.get_world_3d().direct_space_state
+	# Damage helper with line of sight.
+	var dmg_at := func(target: Vector3, exclude: Array) -> int:
+		var d := pos.distance_to(target)
+		if d > GRENADE_RADIUS:
+			return 0
+		var q := PhysicsRayQueryParameters3D.create(pos + Vector3.UP * 0.2, target, 1, exclude)
+		var hit := space.intersect_ray(q)
+		if not hit.is_empty():
+			return 0
+		return int(round(130.0 * pow(1.0 - d / GRENADE_RADIUS, 1.2)))
+	# Self
+	if alive:
+		var self_dmg: int = dmg_at.call(player.global_position + Vector3.UP * 1.0, [player.get_rid()])
+		if self_dmg > 0:
+			if is_networked():
+				report_hit(my_id(), self_dmg, false, GRENADE_ID)
+			else:
+				damage_local(self_dmg, pos, "YOUR GRENADE", "FRAG", false)
+	# Bots (practice)
+	for b in _bots:
+		var bot := b as Node3D
+		var bd: int = dmg_at.call(bot.global_position + Vector3.UP * 1.0, [bot.get_rid()])
+		if bd > 0:
+			bot.call("take_explosion", bd, pos)
+	# Remote players
+	for id: int in _avatars.keys():
+		var av: Node3D = _avatars[id]
+		if av.get("dead"):
+			continue
+		var ad: int = dmg_at.call(av.global_position + Vector3.UP * 1.0, [av.get_rid()])
+		if ad > 0:
+			report_hit(id, ad, false, GRENADE_ID)
+	# Range targets and training bots
+	var sq := PhysicsShapeQueryParameters3D.new()
+	var sphere := SphereShape3D.new()
+	sphere.radius = GRENADE_RADIUS
+	sq.shape = sphere
+	sq.transform = Transform3D(Basis.IDENTITY, pos)
+	sq.collision_mask = 1
+	var done := {}
+	for r: Dictionary in space.intersect_shape(sq, 32):
+		var c: Object = r.get("collider")
+		if c == null or not c.has_meta("hit_target") or done.has(c):
+			continue
+		done[c] = true
+		if c is RemoteAvatar or c is HostileBot:
+			continue
+		var t: Object = c.get_meta("hit_target")
+		var cpos: Vector3 = (c as Node3D).global_position
+		var dd := int(round(130.0 * pow(clampf(1.0 - pos.distance_to(cpos) / GRENADE_RADIUS, 0.0, 1.0), 1.2)))
+		if dd > 0:
+			var res: Dictionary = t.call("take_hit", dd, 1.0, cpos + Vector3.UP, Vector3.UP, 0)
+			fx.damage_number(cpos + Vector3.UP * 1.6, int(res.get("damage", dd)), false)
+	# Camera shake for the local player by distance.
+	var dist: float = player.global_position.distance_to(pos)
+	if dist < 25.0:
+		var s := (1.0 - dist / 25.0) * 6.0
+		player.camera_feel.add_recoil_kick(randf_range(-s, s), randf_range(-s, s), randf_range(-s, s))
+
+
+# ==============================================================================
+# NETWORKING: state streaming
+# ==============================================================================
+
+func _state_code(s: String) -> int:
+	return ["IDLE", "WALK", "SPRINT", "TAC_SPRINT", "CROUCH", "SLIDE", "AIR", "MANTLE"].find(s)
+
+
+func _send_state() -> void:
+	var s: String = player.state_machine.get_state_name()
+	_net_state.rpc(player.global_position, float(player.get("_yaw_deg")), float(player.get("_pitch_deg")),
+		player.velocity, _state_code(s), int(weapons.get("cur")))
+
+
+@rpc("any_peer", "call_remote", "unreliable_ordered")
+func _net_state(pos: Vector3, yaw: float, pitch: float, vel: Vector3, state: int, _weapon: int) -> void:
+	var id := multiplayer.get_remote_sender_id()
+	var av := _get_avatar(id)
+	if av != null and not bool(av.get("dead")):
+		av.call("apply_state", pos, yaw, pitch, vel, state)
+
+
+func _get_avatar(id: int) -> Node3D:
+	if id == my_id() or id == 0:
+		return null
+	if _avatars.has(id):
+		return _avatars[id]
+	var av := RemoteAvatar.new()
+	av.name = "Avatar%d" % id
+	av.peer_id = id
+	av.match_node = self
+	av.world = world
+	av.fx = fx
+	av.sfx = sfx
+	av.display_name = String(roster.get(id, {}).get("name", "Player"))
+	add_child(av)
+	_avatars[id] = av
+	return av
+
+
+func _on_local_fired(from: Vector3, to: Vector3, weapon_idx: int) -> void:
+	if is_networked():
+		_net_fired.rpc(from, to, weapon_idx)
+
+
+@rpc("any_peer", "call_remote", "unreliable")
+func _net_fired(from: Vector3, to: Vector3, _weapon_idx: int) -> void:
+	var av := _get_avatar(multiplayer.get_remote_sender_id())
+	if av != null:
+		av.call("show_fire", from, to)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _net_grenade_thrown(id: int, from: Vector3, vel: Vector3) -> void:
+	grenades.throw(from, vel, multiplayer.get_remote_sender_id(), false, id)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _net_grenade_exploded(id: int, pos: Vector3) -> void:
+	grenades.remote_explode(id, pos)
+
+
+# ==============================================================================
+# NETWORKING: connection lifecycle
+# ==============================================================================
+
+func _on_connected() -> void:
+	hud_event.emit("status", {"text": "Connected"})
+	_net_hello.rpc_id(1, local_name)
+
+
+func _on_connection_failed() -> void:
+	leave(true)
+	hud_event.emit("error", {"text": "Could not reach the host. Same Wi-Fi? Correct IP?"})
+
+
+func _on_server_disconnected() -> void:
+	leave(true)
+	hud_event.emit("error", {"text": "The host ended the game."})
+
+
+func _on_peer_connected(_id: int) -> void:
+	pass
+
+
+func _on_peer_disconnected(id: int) -> void:
+	if _avatars.has(id):
+		(_avatars[id] as Node).queue_free()
+		_avatars.erase(id)
+	if mode == Mode.HOST and roster.has(id):
+		var n := String(roster[id]["name"])
+		roster.erase(id)
+		_hp.erase(id)
+		_alive_srv.erase(id)
+		_respawn_srv.erase(id)
+		_net_roster.rpc(roster)
+		_net_notice.rpc("%s left" % n)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _net_hello(player_name: String) -> void:
+	if mode != Mode.HOST:
+		return
+	var id := multiplayer.get_remote_sender_id()
+	var clean := player_name.strip_edges().left(16)
+	if clean == "":
+		clean = "Player%d" % (id % 1000)
+	roster[id] = {"name": clean, "kills": 0, "deaths": 0}
+	_hp[id] = 100
+	_alive_srv[id] = true
+	_net_roster.rpc(roster)
+	_net_notice.rpc("%s joined" % clean)
+	# Tell the newcomer about everyone's current life state, then spawn them.
+	for pid: int in _alive_srv.keys():
+		if pid != id and not bool(_alive_srv[pid]):
+			_net_died.rpc_id(id, pid, 0, 0, false, Vector3.ZERO)
+	_net_respawned.rpc(id, _pick_spawn(_all_positions_except(id)))
+
+
+@rpc("authority", "call_local", "reliable")
+func _net_roster(data: Dictionary) -> void:
+	roster = data
+	for id: int in _avatars.keys():
+		if roster.has(id):
+			(_avatars[id] as Node).call("set_display_name", String(roster[id]["name"]))
+	hud_event.emit("roster", {})
+
+
+@rpc("authority", "call_local", "reliable")
+func _net_notice(text: String) -> void:
+	hud_event.emit("status", {"text": text})
+
+
+# ==============================================================================
+# NETWORKING: damage, deaths, respawns (host is authoritative)
+# ==============================================================================
+
+## Called when this device's bullet / grenade hits a networked player.
+func report_hit(victim: int, dmg: int, head: bool, weapon_idx: int = -1) -> void:
+	if not is_networked():
+		return
+	var w := weapon_idx if weapon_idx >= 0 else int(weapons.get("cur"))
+	if mode == Mode.HOST:
+		_server_apply_hit(1, victim, dmg, head, w)
+	else:
+		_net_report_hit.rpc_id(1, victim, dmg, head, w)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _net_report_hit(victim: int, dmg: int, head: bool, weapon_idx: int) -> void:
+	if mode != Mode.HOST:
+		return
+	_server_apply_hit(multiplayer.get_remote_sender_id(), victim, dmg, head, weapon_idx)
+
+
+func _position_of(id: int) -> Vector3:
+	if id == 1 and mode == Mode.HOST:
+		return player.global_position
+	if _avatars.has(id):
+		return (_avatars[id] as Node3D).global_position
+	return Vector3.ZERO
+
+
+func _all_positions_except(id: int) -> Array:
+	var out: Array = []
+	for pid: int in _alive_srv.keys():
+		if pid != id and bool(_alive_srv[pid]):
+			out.append(_position_of(pid))
+	return out
+
+
+func _server_apply_hit(attacker: int, victim: int, dmg: int, head: bool, weapon_idx: int) -> void:
+	if _match_over or not _hp.has(victim) or not bool(_alive_srv.get(victim, false)):
+		return
+	if attacker != victim and not bool(_alive_srv.get(attacker, false)):
+		return
+	dmg = clampi(dmg, 0, 200)
+	var hp: int = int(_hp[victim]) - dmg
+	_hp[victim] = hp
+	_last_dmg_srv[victim] = 0.0
+	_net_health.rpc(victim, maxi(hp, 0), _position_of(attacker) + Vector3.UP * 1.5)
+	if hp <= 0:
+		_alive_srv[victim] = false
+		_respawn_srv[victim] = RESPAWN_TIME
+		if roster.has(victim):
+			roster[victim]["deaths"] = int(roster[victim]["deaths"]) + 1
+		if attacker != victim and roster.has(attacker):
+			roster[attacker]["kills"] = int(roster[attacker]["kills"]) + 1
+		var dir := (_position_of(victim) - _position_of(attacker))
+		dir.y = 0.0
+		var impulse := dir.normalized() * (9.0 if weapon_idx == GRENADE_ID else 5.0) + Vector3(0, 2.5, 0)
+		_net_died.rpc(victim, attacker, weapon_idx, head, impulse)
+		_net_roster.rpc(roster)
+		if attacker != victim and roster.has(attacker) and int(roster[attacker]["kills"]) >= KILL_LIMIT:
+			_match_over = true
+			_net_match_over.rpc(String(roster[attacker]["name"]))
+			get_tree().create_timer(8.0).timeout.connect(_server_restart_match)
+
+
+@rpc("authority", "call_local", "reliable")
+func _net_health(peer: int, hp: int, from_pos: Vector3) -> void:
+	if peer != my_id():
+		return
+	var lower := hp < health
+	health = hp
+	if lower and hp > 0:
+		_on_local_hurt(from_pos)
+	else:
+		hud_event.emit("health", {"hp": health})
+
+
+@rpc("authority", "call_local", "reliable")
+func _net_died(victim: int, killer: int, weapon_idx: int, head: bool, impulse: Vector3) -> void:
+	var kname := "YOU" if killer == my_id() else String(roster.get(killer, {}).get("name", "?"))
+	var vname := "YOU" if victim == my_id() else String(roster.get(victim, {}).get("name", "?"))
+	var wname: String = WEAPON_NAMES[clampi(weapon_idx, 0, WEAPON_NAMES.size() - 1)]
+	if impulse != Vector3.ZERO or killer != 0:
+		_add_feed(kname if killer != victim else vname, vname if killer != victim else "(self)", wname, head)
+	if victim == my_id():
+		_local_die(kname if killer != victim else "YOURSELF", wname, head)
+	else:
+		var av := _get_avatar(victim)
+		if av != null:
+			av.call("die", impulse, head)
+		if killer == my_id():
+			kills += 1
+			weapons.emit_signal("hit_confirmed", true, head)
+			if sfx != null:
+				sfx.play("kill", -3.0)
+
+
+@rpc("authority", "call_local", "reliable")
+func _net_respawned(peer: int, pos: Vector3) -> void:
+	if peer == my_id():
+		_spawn_local(pos)
+	else:
+		var av := _get_avatar(peer)
+		if av != null:
+			av.call("respawn", pos)
+
+
+@rpc("authority", "call_local", "reliable")
+func _net_match_over(winner: String) -> void:
+	hud_event.emit("match_over", {"winner": winner})
+
+
+func _server_restart_match() -> void:
+	if mode != Mode.HOST:
+		return
+	_match_over = false
+	for id: int in roster.keys():
+		roster[id]["kills"] = 0
+		roster[id]["deaths"] = 0
+	_net_roster.rpc(roster)
+	for id: int in _hp.keys():
+		_hp[id] = 100
+		_alive_srv[id] = true
+		_net_health.rpc(id, 100, Vector3.ZERO)
+		_net_respawned.rpc(id, _pick_spawn(_all_positions_except(id)))
+	_respawn_srv.clear()
+
+
+func _server_tick(delta: float) -> void:
+	for id: int in _respawn_srv.keys():
+		var t: float = float(_respawn_srv[id]) - delta
+		_respawn_srv[id] = t
+		if t <= 0.0:
+			_respawn_srv.erase(id)
+			if _hp.has(id):
+				_hp[id] = 100
+				_alive_srv[id] = true
+				_last_dmg_srv[id] = 10.0
+				_net_respawned.rpc(id, _pick_spawn(_all_positions_except(id)))
+				_net_health.rpc(id, 100, Vector3.ZERO)
+	# Health regeneration after 5 s without damage.
+	for id: int in _last_dmg_srv.keys():
+		_last_dmg_srv[id] = float(_last_dmg_srv[id]) + delta
+	_regen_t -= delta
+	if _regen_t <= 0.0:
+		_regen_t = 0.5
+		for id: int in _hp.keys():
+			if bool(_alive_srv.get(id, false)) and int(_hp[id]) < 100 and float(_last_dmg_srv.get(id, 10.0)) > 5.0:
+				_hp[id] = mini(100, int(_hp[id]) + 15)
+				_net_health.rpc(id, int(_hp[id]), Vector3.ZERO)
+	# Respawn timer display for the host's own player
+	if not alive and _respawn_srv.has(1):
+		hud_event.emit("respawn_timer", {"t": float(_respawn_srv[1])})
+
+
+func scoreboard() -> Array:
+	var rows: Array = []
+	if mode == Mode.PRACTICE:
+		rows.append({"name": local_name, "kills": kills, "deaths": deaths, "me": true})
+		return rows
+	for id: int in roster.keys():
+		var r: Dictionary = roster[id]
+		rows.append({"name": r["name"], "kills": r["kills"], "deaths": r["deaths"], "me": id == my_id()})
+	rows.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return int(a["kills"]) > int(b["kills"]))
+	return rows

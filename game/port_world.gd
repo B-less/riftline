@@ -63,6 +63,7 @@ func _ready() -> void:
 	_build_effects()
 	_flush_details()
 	_load_quality()
+	_bake_navigation()
 
 
 func _process(delta: float) -> void:
@@ -778,6 +779,42 @@ func _build_effects() -> void:
 	qm.material = dm
 	dust.draw_pass_1 = qm
 	add_child(dust)
+
+
+# ==============================================================================
+# NAVIGATION (for bots)
+# ==============================================================================
+
+var nav_region: NavigationRegion3D
+var nav_ready: bool = false
+
+
+func _bake_navigation() -> void:
+	nav_region = NavigationRegion3D.new()
+	nav_region.name = "Navigation"
+	add_child(nav_region)
+	var nm := NavigationMesh.new()
+	nm.geometry_parsed_geometry_type = NavigationMesh.PARSED_GEOMETRY_STATIC_COLLIDERS
+	nm.geometry_collision_mask = 1
+	nm.cell_size = 0.25
+	nm.cell_height = 0.25
+	nm.agent_radius = 0.5
+	nm.agent_height = 1.75
+	nm.agent_max_climb = 0.5
+	nm.agent_max_slope = 40.0
+	nm.filter_baking_aabb = AABB(Vector3(-55, -1, -55), Vector3(110, 20, 110))
+	var source := NavigationMeshSourceGeometryData3D.new()
+	NavigationServer3D.parse_source_geometry_data(nm, source, self)
+	# The bake runs on a worker thread; apply the result on the main thread.
+	NavigationServer3D.bake_from_source_geometry_data_async(nm, source, func() -> void:
+		call_deferred("_apply_navmesh", nm)
+	)
+
+
+func _apply_navmesh(nm: NavigationMesh) -> void:
+	nav_region.navigation_mesh = nm
+	NavigationServer3D.region_set_navigation_mesh(nav_region.get_rid(), nm)
+	nav_ready = true
 
 
 # ==============================================================================

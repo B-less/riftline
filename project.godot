@@ -23,3 +23,8 @@ rl_detail={
 "type": "float",
 "value": 1.0
 }
+
+[navigation]
+
+world/map_use_async_iterations=false
+world/region_use_async_iterations=false

@@ -340,6 +340,37 @@ func _build_library() -> void:
 		{"type": "sine", "decay": 0.1, "gain": 0.2, "freq": 1150.0},
 		{"type": "noise", "start": 0.12, "decay": 0.05, "gain": 0.3, "lp": 900.0},
 	])
+	_sounds["explosion"] = _synth(2.2, [
+		{"type": "click", "gain": 1.0},
+		{"type": "noise", "attack": 0.003, "decay": 0.25, "gain": 1.0, "lp": 2200.0, "lp_end": 300.0},
+		{"type": "noise", "attack": 0.01, "decay": 0.6, "gain": 0.6, "lp": 500.0, "lp_end": 120.0},
+		{"type": "sine", "decay": 0.35, "gain": 1.0, "freq": 70.0, "freq_end": 28.0},
+		{"type": "noise", "start": 0.05, "decay": 0.25, "gain": 0.15, "hp": 3000.0},
+	])
+	_sounds["grenade_bounce"] = _variants(2, 0.25, func(v: int) -> Array:
+		return [
+			{"type": "click", "gain": 0.5, "hp": 600.0},
+			{"type": "sine", "decay": 0.04, "gain": 0.3, "freq": 900.0 + v * 140.0},
+			{"type": "noise", "decay": 0.02, "gain": 0.3, "lp": 2500.0},
+		])
+	_sounds["pin"] = _synth(0.3, [
+		{"type": "click", "gain": 0.5, "hp": 2000.0},
+		{"type": "sine", "decay": 0.05, "gain": 0.25, "freq": 3200.0},
+		{"type": "click", "start": 0.12, "gain": 0.4, "hp": 1500.0},
+		{"type": "sine", "start": 0.12, "decay": 0.04, "gain": 0.2, "freq": 2400.0},
+	])
+	_sounds["whiz"] = _synth(0.25, [
+		{"type": "noise", "attack": 0.03, "decay": 0.04, "gain": 0.5, "lp": 3000.0, "lp_end": 900.0, "hp": 700.0},
+	])
+	_sounds["hurt"] = _variants(2, 0.3, func(v: int) -> Array:
+		return [
+			{"type": "sine", "decay": 0.06, "gain": 0.6, "freq": 110.0 + v * 15.0, "freq_end": 60.0},
+			{"type": "noise", "decay": 0.04, "gain": 0.5, "lp": 900.0},
+		])
+	_sounds["death"] = _synth(0.9, [
+		{"type": "sine", "decay": 0.25, "gain": 0.6, "freq": 220.0, "freq_end": 70.0},
+		{"type": "noise", "attack": 0.02, "decay": 0.2, "gain": 0.3, "lp": 600.0},
+	])
 	# UI
 	_sounds["hitmarker"] = _synth(0.12, [
 		{"type": "click", "gain": 0.4, "hp": 2000.0},

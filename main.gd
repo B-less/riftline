@@ -5,6 +5,9 @@ const SfxScript := preload("res://game/audio/sfx.gd")
 const FxScript := preload("res://game/fx/fx.gd")
 const RangeScript := preload("res://game/range/shooting_range.gd")
 const WeaponSystemScript := preload("res://game/weapons/weapon_system.gd")
+const GrenadesScript := preload("res://game/combat/grenades.gd")
+const MatchScript := preload("res://game/net/match.gd")
+const MenuScript := preload("res://game/ui/main_menu.gd")
 
 var player: PlayerController
 var touch_hud: TouchHUD
@@ -13,12 +16,79 @@ var sfx: SfxScript
 var fx: FxScript
 var shooting_range: RangeScript
 var weapons: WeaponSystemScript
+var grenades: GrenadesScript
+var game: MatchScript
+var menu: MenuScript
 
 func _ready() -> void:
 	_setup_world()
 	_setup_player()
 	_setup_systems()
 	_setup_hud()
+	_setup_menu()
+
+func _setup_menu() -> void:
+	menu = MenuScript.new()
+	menu.name = "Menu"
+	menu.discovery = game.discovery
+	add_child(menu)
+	menu.practice_requested.connect(func(d: int, n: int) -> void:
+		game.local_name = menu.player_name()
+		_enter_game()
+		game.start_practice(d, n)
+	)
+	menu.host_requested.connect(func() -> void:
+		game.local_name = menu.player_name()
+		var err := game.host_game()
+		if err != "":
+			menu.set_status(err)
+			return
+		_enter_game()
+		touch_hud.toast("HOSTING  •  Friends join: %s" % game.host_ip, 8.0)
+	)
+	menu.join_requested.connect(func(ip: String) -> void:
+		game.local_name = menu.player_name()
+		var err := game.join_game(ip)
+		if err != "":
+			menu.set_status(err)
+			return
+		_enter_game()
+	)
+	game.mode_changed.connect(func(m: int) -> void:
+		if m == MatchScript.Mode.MENU:
+			touch_hud.visible = false
+			menu.open(self)
+	)
+	game.hud_event.connect(func(kind: String, data: Dictionary) -> void:
+		if kind == "error":
+			menu.set_status(String(data.get("text", "")))
+	)
+	player.frozen = true
+	weapons.set_alive(false)
+	touch_hud.visible = false
+	menu.open(self)
+	call_deferred("_autostart")
+
+func _enter_game() -> void:
+	menu.close()
+	menu.set_status("")
+	touch_hud.visible = true
+
+## Command-line shortcuts (used for automated tests): --practice, --host, --join=IP, --name=X
+func _autostart() -> void:
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--name="):
+			game.local_name = a.substr(7)
+	for a in OS.get_cmdline_user_args():
+		if a == "--practice":
+			_enter_game()
+			game.start_practice(1, 4)
+		elif a == "--host":
+			game.host_game()
+			_enter_game()
+		elif a.begins_with("--join="):
+			game.join_game(a.substr(7))
+			_enter_game()
 
 func _setup_systems() -> void:
 	sfx = SfxScript.new()
@@ -38,6 +108,22 @@ func _setup_systems() -> void:
 	weapons.name = "Weapons"
 	player.camera.add_child(weapons)
 	weapons.setup(player, player.camera, world, fx, sfx)
+	grenades = GrenadesScript.new()
+	grenades.name = "Grenades"
+	grenades.fx = fx
+	grenades.sfx = sfx
+	add_child(grenades)
+	weapons.grenade_factory = grenades.make_visual
+	game = MatchScript.new()
+	game.name = "Match"
+	game.world = world
+	game.player = player
+	game.weapons = weapons
+	game.fx = fx
+	game.sfx = sfx
+	game.grenades = grenades
+	add_child(game)
+	game.setup()
 	world.quality_changed.connect(func(q: int) -> void:
 		fx.quality = q
 		weapons.quality = q
@@ -67,6 +153,7 @@ func _setup_hud() -> void:
 	touch_hud.world = world
 	touch_hud.weapons = weapons
 	touch_hud.sfx = sfx
+	touch_hud.game = game
 	add_child(touch_hud)
 	touch_hud.setup(player, player.ctrl_config)
 
@@ -332,6 +419,9 @@ class CameraFeel extends Node3D:
 	var _bob_phase: float = 0.0
 	## Animation intensity slider (0..1.5)
 	var bob_scale: float = 1.0
+	## Death camera (set by the match): drop towards the floor and roll.
+	var extra_drop: float = 0.0
+	var extra_roll: float = 0.0
 	var _current_fov: float = 78.0
 	var _current_roll_deg: float = 0.0
 	var _current_lean_x: float = 0.0
@@ -447,11 +537,11 @@ class CameraFeel extends Node3D:
 		var mantle_roll := _mantle_roll_spring.step(delta)
 		var recoil_rot := _recoil_rot_spring.step(delta)
 
-		camera.position = Vector3(_current_lean_x + bob_offset_x, bob_offset_y + land_y, 0.0)
+		camera.position = Vector3(_current_lean_x + bob_offset_x, bob_offset_y + land_y - extra_drop, 0.0)
 		camera.rotation_degrees = Vector3(
 			land_pitch + mantle_pitch + recoil_rot.x,
 			recoil_rot.y,
-			_current_roll_deg + mantle_roll + recoil_rot.z
+			_current_roll_deg + mantle_roll + recoil_rot.z + extra_roll
 		)
 
 
@@ -468,6 +558,8 @@ class PlayerController extends CharacterBody3D:
 
 	## Set by the weapon system while firing (sprint-to-fire).
 	var sprint_blocked: bool = false
+	## No movement / look input (menus, death).
+	var frozen: bool = false
 
 	var move_config: MovementConfig = MovementConfig.new()
 	var cam_config: CameraConfig = CameraConfig.new()
@@ -550,11 +642,17 @@ class PlayerController extends CharacterBody3D:
 		movement_state_changed.emit(state_machine.get_state_name(new_s))
 
 	func set_move_vector(vec: Vector2, sprint: bool, tac_sprint: bool) -> void:
+		if frozen:
+			vec = Vector2.ZERO
+			sprint = false
+			tac_sprint = false
 		move_input = vec
 		sprint_intent = sprint
 		tac_sprint_intent = tac_sprint
 
 	func add_look_delta(delta_px: Vector2) -> void:
+		if frozen:
+			return
 		var mult := ctrl_config.ads_sensitivity_mult if is_ads_held else 1.0
 		var sens := ctrl_config.look_sensitivity * mult
 		_yaw_deg -= delta_px.x * sens
@@ -565,9 +663,13 @@ class PlayerController extends CharacterBody3D:
 		is_ads_held = held
 
 	func request_jump() -> void:
+		if frozen:
+			return
 		_jump_buffer_timer = move_config.jump_buffer_time
 
 	func request_crouch_or_slide() -> void:
+		if frozen:
+			return
 		if state_machine.current_state == MovementStateMachine.State.MANTLE:
 			return
 
@@ -598,7 +700,7 @@ class PlayerController extends CharacterBody3D:
 			camera_pivot.rotation_degrees.x = _pitch_deg
 
 	func _process(delta: float) -> void:
-		if ctrl_config.gyro_enabled:
+		if ctrl_config.gyro_enabled and not frozen:
 			var gyro := Input.get_gyroscope()
 			if gyro.length() > ctrl_config.gyro_deadzone:
 				var mult := ctrl_config.ads_sensitivity_mult if is_ads_held else 1.0
@@ -989,6 +1091,7 @@ class HUDLayoutStore extends RefCounted:
 			"swap": {"x": 0.63, "y": 0.84, "scale": 0.88},
 			"lean_l": {"x": 0.11, "y": 0.34, "scale": 0.82},
 			"lean_r": {"x": 0.21, "y": 0.34, "scale": 0.82},
+			"grenade": {"x": 0.63, "y": 0.6, "scale": 0.82},
 		}
 
 	static func load_layout() -> Dictionary:
@@ -1224,6 +1327,21 @@ class TouchHUD extends CanvasLayer:
 	var _hit_t: float = 10.0
 	var _hit_kill: bool = false
 	var _hit_head: bool = false
+	var game: MatchScript
+	var _feed_box: VBoxContainer
+	var _death_label: Label
+	var _toast_label: Label
+	var _toast_t: float = 0.0
+	var _score_panel: PanelContainer
+	var _score_grid: GridContainer
+	var _net_label: Label
+	var _vignette: TextureRect
+	var _dmg_flash: float = 0.0
+	var _dmg_dirs: Array[Dictionary] = []
+	var _dead_t: float = -1.0
+	var _death_text: String = ""
+	var _over_t: float = -1.0
+	var _health: int = 100
 
 	var _joystick: VirtualJoystick
 	var _buttons: Dictionary = {}
@@ -1259,6 +1377,7 @@ class TouchHUD extends CanvasLayer:
 		_build_settings_panel()
 		_build_edit_toolbar()
 		_build_combat_hud()
+		_build_match_hud()
 
 		get_viewport().size_changed.connect(_on_viewport_resized)
 		_on_viewport_resized()
@@ -1281,6 +1400,7 @@ class TouchHUD extends CanvasLayer:
 			["swap", "SWAP", Vector2(78, 78), Color(0.75, 0.84, 0.96)],
 			["lean_l", "< Q", Vector2(72, 72), Color(0.45, 0.85, 0.95)],
 			["lean_r", "E >", Vector2(72, 72), Color(0.45, 0.85, 0.95)],
+			["grenade", "NADE 2", Vector2(76, 76), Color(0.6, 0.85, 0.35)],
 		]
 		for d in defs:
 			var id: String = d[0]
@@ -1306,6 +1426,14 @@ class TouchHUD extends CanvasLayer:
 		var line_len := 8.0
 		var col := Color(0.96, 0.98, 1.0, 0.88)
 		_crosshair.draw_circle(c, 1.8, col)
+		for d: Dictionary in _dmg_dirs:
+			var a := 1.0 - float(d["t"]) / 1.3
+			if a <= 0.0:
+				continue
+			var cam := player.camera
+			var v: Vector3 = cam.global_basis.inverse() * ((d["from"] as Vector3) - cam.global_position)
+			var ang := atan2(v.x, -v.z) - PI * 0.5
+			_crosshair.draw_arc(c, 120.0, ang - 0.32, ang + 0.32, 18, Color(1.0, 0.15, 0.1, 0.85 * a), 7.0, true)
 		if _hit_t < 0.28:
 			var a := 1.0 - _hit_t / 0.28
 			var hc := Color(1.0, 0.25, 0.2, a) if _hit_kill else (Color(1.0, 0.85, 0.3, a) if _hit_head else Color(1, 1, 1, a))
@@ -1410,6 +1538,183 @@ class TouchHUD extends CanvasLayer:
 			weapons.ammo_changed.connect(_refresh_ammo)
 			weapons.weapon_changed.connect(func(_n: String) -> void: _refresh_ammo())
 			_refresh_ammo()
+
+	func _build_match_hud() -> void:
+		_vignette = TextureRect.new()
+		var g := Gradient.new()
+		g.set_color(0, Color(0.6, 0.0, 0.0, 0.0))
+		g.set_color(1, Color(0.55, 0.0, 0.0, 0.85))
+		g.add_point(0.55, Color(0.6, 0.0, 0.0, 0.0))
+		var gt := GradientTexture2D.new()
+		gt.gradient = g
+		gt.fill = GradientTexture2D.FILL_RADIAL
+		gt.fill_from = Vector2(0.5, 0.5)
+		gt.fill_to = Vector2(1.05, 0.5)
+		_vignette.texture = gt
+		_vignette.stretch_mode = TextureRect.STRETCH_SCALE
+		_vignette.set_anchors_preset(Control.PRESET_FULL_RECT)
+		_vignette.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_vignette.modulate.a = 0.0
+		add_child(_vignette)
+		move_child(_vignette, 0)
+
+		_feed_box = VBoxContainer.new()
+		_feed_box.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+		_feed_box.offset_left = -360.0
+		_feed_box.offset_right = -20.0
+		_feed_box.offset_top = 92.0
+		_feed_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		add_child(_feed_box)
+
+		_death_label = Label.new()
+		_death_label.set_anchors_preset(Control.PRESET_CENTER)
+		_death_label.offset_left = -300.0
+		_death_label.offset_right = 300.0
+		_death_label.offset_top = -120.0
+		_death_label.offset_bottom = -20.0
+		_death_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		_death_label.add_theme_font_size_override("font_size", 28)
+		_death_label.add_theme_constant_override("outline_size", 8)
+		_death_label.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.8))
+		_death_label.visible = false
+		add_child(_death_label)
+
+		_toast_label = Label.new()
+		_toast_label.set_anchors_preset(Control.PRESET_CENTER_TOP)
+		_toast_label.offset_left = -360.0
+		_toast_label.offset_right = 360.0
+		_toast_label.offset_top = 124.0
+		_toast_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		_toast_label.add_theme_font_size_override("font_size", 20)
+		_toast_label.add_theme_constant_override("outline_size", 6)
+		_toast_label.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.8))
+		_toast_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		add_child(_toast_label)
+
+		var top_bar := get_node("TopBar") as HBoxContainer
+		var score_btn := Button.new()
+		score_btn.text = "SCORE"
+		score_btn.custom_minimum_size = Vector2(90, 44)
+		score_btn.pressed.connect(func() -> void:
+			_score_panel.visible = not _score_panel.visible
+			_refresh_scores()
+		)
+		top_bar.add_child(score_btn)
+		top_bar.move_child(score_btn, 1)
+		_net_label = Label.new()
+		_net_label.add_theme_color_override("font_color", Color(0.55, 0.9, 0.65))
+		_net_label.add_theme_constant_override("outline_size", 3)
+		top_bar.add_child(_net_label)
+
+		_score_panel = PanelContainer.new()
+		_score_panel.visible = false
+		_score_panel.set_anchors_preset(Control.PRESET_CENTER)
+		_score_panel.offset_left = -230.0
+		_score_panel.offset_right = 230.0
+		_score_panel.offset_top = -170.0
+		_score_panel.offset_bottom = 170.0
+		_score_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		add_child(_score_panel)
+		var sv := VBoxContainer.new()
+		_score_panel.add_child(sv)
+		var st := Label.new()
+		st.text = "SCOREBOARD   (first to %d kills)" % MatchScript.KILL_LIMIT
+		st.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		sv.add_child(st)
+		_score_grid = GridContainer.new()
+		_score_grid.columns = 3
+		_score_grid.add_theme_constant_override("h_separation", 30)
+		sv.add_child(_score_grid)
+
+		if game != null:
+			game.hud_event.connect(_on_game_event)
+		if weapons != null:
+			weapons.grenades_changed.connect(func(n: int) -> void:
+				var b: TouchActionButton = _buttons["grenade"]
+				b.label_text = "NADE %d" % n
+				b.queue_redraw()
+			)
+
+	func toast(text: String, duration: float = 3.0) -> void:
+		_toast_label.text = text
+		_toast_t = duration
+
+	func _on_game_event(kind: String, data: Dictionary) -> void:
+		match kind:
+			"health":
+				var hp := int(data["hp"])
+				if hp < _health:
+					_dmg_flash = 1.0
+				_health = hp
+				_health_bar.value = hp
+				var fill := _health_bar.get_theme_stylebox("fill") as StyleBoxFlat
+				fill.bg_color = Color(0.35, 0.9, 0.55, 0.85) if hp > 50 else (Color(1.0, 0.75, 0.25, 0.9) if hp > 25 else Color(1.0, 0.3, 0.25, 0.95))
+			"damage":
+				_dmg_dirs.append({"from": data["from"], "t": 0.0})
+				if _dmg_dirs.size() > 4:
+					_dmg_dirs.pop_front()
+			"died":
+				_dead_t = 0.0
+				var w := String(data.get("weapon", ""))
+				_death_text = "KILLED BY %s  [%s]%s" % [data.get("killer", "?"), w, "  HEADSHOT" if bool(data.get("head", false)) else ""]
+				_death_label.add_theme_color_override("font_color", Color(1.0, 0.45, 0.4))
+				_death_label.visible = true
+			"spawn":
+				_dead_t = -1.0
+				_death_label.visible = false
+				_dmg_dirs.clear()
+				_health = 100
+				_health_bar.value = 100
+			"feed":
+				_refresh_feed()
+				_refresh_scores()
+			"roster":
+				_refresh_scores()
+			"status":
+				toast(String(data.get("text", "")))
+			"match_over":
+				_over_t = 0.0
+				_death_label.visible = true
+				_death_label.add_theme_color_override("font_color", Color(1.0, 0.85, 0.35))
+				_death_label.text = "%s WINS THE MATCH\nNew match starting..." % String(data.get("winner", "?"))
+				_score_panel.visible = true
+				_refresh_scores()
+
+	func _refresh_feed() -> void:
+		for c in _feed_box.get_children():
+			c.queue_free()
+		if game == null:
+			return
+		for e: Dictionary in game.kill_feed:
+			var l := Label.new()
+			l.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+			l.text = "%s  [%s]%s  %s" % [e["killer"], e["weapon"], " ✕" if bool(e["head"]) else "", e["victim"]]
+			l.add_theme_font_size_override("font_size", 15)
+			l.add_theme_constant_override("outline_size", 4)
+			l.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.8))
+			var mine := String(e["killer"]) == "YOU"
+			var me_dead := String(e["victim"]) == "YOU"
+			l.add_theme_color_override("font_color", Color(1.0, 0.85, 0.4) if mine else (Color(1.0, 0.45, 0.4) if me_dead else Color(0.92, 0.94, 0.97)))
+			l.set_meta("entry", e)
+			_feed_box.add_child(l)
+
+	func _refresh_scores() -> void:
+		if game == null or _score_grid == null:
+			return
+		for c in _score_grid.get_children():
+			c.queue_free()
+		for h in ["PLAYER", "KILLS", "DEATHS"]:
+			var hl := Label.new()
+			hl.text = h
+			hl.add_theme_color_override("font_color", Color(0.55, 0.8, 0.95))
+			_score_grid.add_child(hl)
+		for r: Dictionary in game.scoreboard():
+			for v in [r["name"], str(r["kills"]), str(r["deaths"])]:
+				var l := Label.new()
+				l.text = String(v)
+				if bool(r["me"]):
+					l.add_theme_color_override("font_color", Color(1.0, 0.85, 0.4))
+				_score_grid.add_child(l)
 
 	func _refresh_ammo() -> void:
 		if weapons == null:
@@ -1549,6 +1854,17 @@ class TouchHUD extends CanvasLayer:
 		)
 		hbox.add_child(edit_hud_btn)
 
+		var leave_btn := Button.new()
+		leave_btn.text = "Leave Match"
+		leave_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		leave_btn.custom_minimum_size = Vector2(0, 46)
+		leave_btn.pressed.connect(func() -> void:
+			_settings_panel.visible = false
+			if game != null:
+				game.leave(true)
+		)
+		hbox.add_child(leave_btn)
+
 		var close_btn := Button.new()
 		close_btn.text = "Resume"
 		close_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -1654,7 +1970,7 @@ class TouchHUD extends CanvasLayer:
 			_settings_panel.position = (vp - _settings_panel.size) * 0.5
 
 	func _input(event: InputEvent) -> void:
-		if _settings_panel.visible:
+		if not visible or _settings_panel.visible:
 			return
 
 		if _edit_mode:
@@ -1759,6 +2075,9 @@ class TouchHUD extends CanvasLayer:
 				reload_requested.emit()
 			"swap":
 				swap_requested.emit()
+			"grenade":
+				if weapons != null:
+					weapons.request_grenade()
 			"inspect":
 				_inspect_press_time = Time.get_ticks_msec() * 0.001
 				_inspect_hold_fired = false
@@ -1778,6 +2097,43 @@ class TouchHUD extends CanvasLayer:
 		if player == null:
 			return
 		_hit_t += delta
+		if not visible:
+			return
+		_toast_t -= delta
+		_toast_label.modulate.a = clampf(_toast_t, 0.0, 1.0)
+		_dmg_flash = maxf(0.0, _dmg_flash - delta * 1.6)
+		var low := clampf((45.0 - _health) / 45.0, 0.0, 1.0) * 0.7
+		_vignette.modulate.a = maxf(_dmg_flash * 0.6, low)
+		var k := _dmg_dirs.size() - 1
+		while k >= 0:
+			_dmg_dirs[k]["t"] = float(_dmg_dirs[k]["t"]) + delta
+			if float(_dmg_dirs[k]["t"]) > 1.3:
+				_dmg_dirs.remove_at(k)
+			k -= 1
+		if _dead_t >= 0.0:
+			_dead_t += delta
+			var left := maxf(0.0, MatchScript.RESPAWN_TIME - _dead_t)
+			_death_label.text = "%s\nRespawning in %.0f" % [_death_text, ceil(left)] if left > 0.0 else "%s\nRespawning..." % _death_text
+		if _over_t >= 0.0:
+			_over_t += delta
+			if _over_t > 8.0:
+				_over_t = -1.0
+				_score_panel.visible = false
+				if _dead_t < 0.0:
+					_death_label.visible = false
+		for l in _feed_box.get_children():
+			var e: Dictionary = l.get_meta("entry")
+			(l as Label).modulate.a = clampf(7.0 - float(e["t"]), 0.0, 1.0)
+		if game != null:
+			match game.mode:
+				MatchScript.Mode.HOST:
+					_net_label.text = "HOST %s  •  %d players" % [game.host_ip, game.roster.size()]
+				MatchScript.Mode.CLIENT:
+					_net_label.text = "LAN  •  %d players" % game.roster.size()
+				MatchScript.Mode.PRACTICE:
+					_net_label.text = "PRACTICE  •  %d kills" % game.kills
+				_:
+					_net_label.text = ""
 		if weapons != null:
 			var p := player.global_position
 			var in_booth := p.x > -15.5 and p.x < -8.5 and p.z > 10.5 and p.z < 17.5

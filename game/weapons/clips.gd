@@ -346,3 +346,24 @@ static func knife_set() -> Dictionary:
 			],
 		}, [[0.1, "cloth"], [1.25, "spin"], [2.05, "swish"], [2.78, "rattle"]]),
 	}
+
+
+# ==============================================================================
+# GRENADE THROW (left hand; weapon dips to the right)
+# ==============================================================================
+
+static func throw_clip(lh_rest: Vector3) -> Dictionary:
+	var windup := Vector3(-0.2, 0.02, 0.06) - lh_rest
+	var cock := Vector3(-0.17, 0.1, 0.12) - lh_rest
+	var release := Vector3(-0.08, 0.14, -0.5) - lh_rest
+	var follow := Vector3(0.02, -0.05, -0.38) - lh_rest
+	return clip("throw", 0.9, {
+		"root": [
+			k(0.0), k(0.16, Vector3(0.05, -0.1, 0.05), Vector3(-22, 14, 26), "out"),
+			k(0.66, Vector3(0.05, -0.11, 0.05), Vector3(-24, 14, 28)), k(0.9, Z, Z),
+		],
+		"lh": [
+			k(0.0), k(0.16, windup, Vector3(0, 0, 40), "out"), k(0.4, cock, Vector3(-40, 20, 60)),
+			k(0.52, release, Vector3(30, -10, 20), "in"), k(0.66, follow, Vector3(40, 0, 0), "out"), k(0.9, Z, Z),
+		],
+	}, [[0.04, "pin"], [0.12, "grenade_show"], [0.5, "throw_release"], [0.48, "swish"]])

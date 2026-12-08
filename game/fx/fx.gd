@@ -33,6 +33,11 @@ var _rng := RandomNumberGenerator.new()
 var _soft_tex: GradientTexture2D
 
 
+var _boom_light: OmniLight3D
+var _boom_t: float = 10.0
+var _scorch_tex: ImageTexture
+
+
 func _ready() -> void:
 	_rng.randomize()
 	_soft_tex = _radial_texture(Color(1, 1, 1, 1), Color(1, 1, 1, 0))
@@ -49,8 +54,15 @@ func _ready() -> void:
 		add_child(d)
 		_decals.append(d)
 	_build_emitters()
+	_build_explosion_emitters()
 	_build_shells()
 	_build_tracers()
+	_boom_light = OmniLight3D.new()
+	_boom_light.light_color = Color(1.0, 0.65, 0.3)
+	_boom_light.omni_range = 14.0
+	_boom_light.visible = false
+	add_child(_boom_light)
+	_scorch_tex = _hole_texture(Color(0.03, 0.03, 0.03), Color(0.12, 0.11, 0.1), 14.0, 30.0, 14)
 
 
 func _radial_texture(inner: Color, outer: Color) -> GradientTexture2D:
@@ -255,6 +267,136 @@ static func _basis_from_normal(n: Vector3) -> Basis:
 	return Basis(x, up, z)
 
 
+func _soft_quad(size: float, color: Color, additive: bool) -> QuadMesh:
+	var q := QuadMesh.new()
+	q.size = Vector2(size, size)
+	var m := StandardMaterial3D.new()
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	m.vertex_color_use_as_albedo = true
+	m.albedo_color = color
+	m.albedo_texture = _soft_tex
+	if additive:
+		m.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	q.material = m
+	return q
+
+
+func _ramp(a: Color, b: Color) -> GradientTexture1D:
+	var g := Gradient.new()
+	g.set_color(0, a)
+	g.set_color(1, b)
+	var t := GradientTexture1D.new()
+	t.gradient = g
+	return t
+
+
+func _grow_curve(start: float) -> CurveTexture:
+	var c := Curve.new()
+	c.add_point(Vector2(0, start))
+	c.add_point(Vector2(1, 1.0))
+	var t := CurveTexture.new()
+	t.curve = c
+	return t
+
+
+func _build_explosion_emitters() -> void:
+	var fire_pm := ParticleProcessMaterial.new()
+	fire_pm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
+	fire_pm.emission_sphere_radius = 0.6
+	fire_pm.direction = Vector3(0, 1, 0)
+	fire_pm.spread = 180.0
+	fire_pm.initial_velocity_min = 2.0
+	fire_pm.initial_velocity_max = 6.0
+	fire_pm.damping_min = 6.0
+	fire_pm.damping_max = 9.0
+	fire_pm.gravity = Vector3(0, 1.5, 0)
+	fire_pm.scale_min = 0.8
+	fire_pm.scale_max = 1.6
+	fire_pm.scale_curve = _grow_curve(0.4)
+	fire_pm.color_ramp = _ramp(Color(1.0, 0.9, 0.6, 1.0), Color(0.6, 0.15, 0.02, 0.0))
+	var smoke_pm := ParticleProcessMaterial.new()
+	smoke_pm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
+	smoke_pm.emission_sphere_radius = 0.8
+	smoke_pm.direction = Vector3(0, 1, 0)
+	smoke_pm.spread = 70.0
+	smoke_pm.initial_velocity_min = 1.0
+	smoke_pm.initial_velocity_max = 3.0
+	smoke_pm.damping_min = 1.5
+	smoke_pm.damping_max = 2.5
+	smoke_pm.gravity = Vector3(0, 0.6, 0)
+	smoke_pm.scale_min = 1.0
+	smoke_pm.scale_max = 1.8
+	smoke_pm.scale_curve = _grow_curve(0.3)
+	smoke_pm.color_ramp = _ramp(Color(0.25, 0.23, 0.21, 0.7), Color(0.4, 0.38, 0.36, 0.0))
+	var debris_pm := ParticleProcessMaterial.new()
+	debris_pm.direction = Vector3(0, 1, 0)
+	debris_pm.spread = 60.0
+	debris_pm.initial_velocity_min = 5.0
+	debris_pm.initial_velocity_max = 12.0
+	debris_pm.gravity = Vector3(0, -9.8, 0)
+	debris_pm.angular_velocity_min = -500.0
+	debris_pm.angular_velocity_max = 500.0
+	var debris_mesh := BoxMesh.new()
+	debris_mesh.size = Vector3(0.03, 0.025, 0.035)
+	var dm := StandardMaterial3D.new()
+	dm.albedo_color = Color(0.3, 0.29, 0.27)
+	debris_mesh.material = dm
+	var defs := {
+		"fireball": [14, 0.55, _soft_quad(1.6, Color(1, 1, 1), true), fire_pm],
+		"smoke": [16, 3.0, _soft_quad(2.4, Color(1, 1, 1), false), smoke_pm],
+		"debris": [22, 1.4, debris_mesh, debris_pm],
+	}
+	for type: String in defs.keys():
+		var d: Array = defs[type]
+		var arr: Array[GPUParticles3D] = []
+		for i in 3:
+			var e := _emitter(type, int(d[0]), float(d[1]), d[2] as Mesh, d[3] as ParticleProcessMaterial)
+			e.visibility_aabb = AABB(Vector3(-8, -4, -8), Vector3(16, 14, 16))
+			arr.append(e)
+		_emitters[type] = arr
+		_emitter_next[type] = 0
+
+
+func explosion(pos: Vector3) -> void:
+	_burst("fireball", pos, Vector3.UP)
+	if quality > 0:
+		_burst("smoke", pos, Vector3.UP)
+	_burst("debris", pos, Vector3.UP)
+	_boom_light.global_position = pos + Vector3(0, 0.8, 0)
+	_boom_t = 0.0
+	if sfx != null:
+		sfx.play_at("explosion", pos, 4.0, 0.08)
+	# Scorch mark on the ground below.
+	var space := get_world_3d().direct_space_state
+	var q := PhysicsRayQueryParameters3D.create(pos + Vector3.UP * 0.3, pos + Vector3.DOWN * 1.5, 1)
+	var hit := space.intersect_ray(q)
+	if not hit.is_empty():
+		var d := _decals[_next_decal]
+		_next_decal = (_next_decal + 1) % _decals.size()
+		d.texture_albedo = _scorch_tex
+		d.size = Vector3(3.2, 1.0, 3.2)
+		d.global_transform = Transform3D(_basis_from_normal(hit["normal"]).rotated(Vector3.UP, _rng.randf() * TAU), hit["position"])
+		d.visible = true
+	# Push loose physics objects (shells, mags, ragdolls).
+	var sq := PhysicsShapeQueryParameters3D.new()
+	var sphere := SphereShape3D.new()
+	sphere.radius = 6.0
+	sq.shape = sphere
+	sq.transform = Transform3D(Basis.IDENTITY, pos)
+	sq.collision_mask = 4 | 8
+	for r: Dictionary in space.intersect_shape(sq, 48):
+		var c: Object = r.get("collider")
+		if c is RigidBody3D:
+			var rb := c as RigidBody3D
+			if rb.freeze:
+				continue
+			var dir := rb.global_position - pos
+			var k := clampf(1.0 - dir.length() / 6.0, 0.0, 1.0)
+			rb.apply_central_impulse((dir.normalized() + Vector3.UP * 0.6) * k * 8.0 * rb.mass)
+
+
 # ------------------------------------------------------------------------------
 # Impacts
 # ------------------------------------------------------------------------------
@@ -451,6 +593,10 @@ func damage_number(pos: Vector3, amount: int, headshot: bool) -> void:
 
 
 func _process(delta: float) -> void:
+	_boom_t += delta
+	_boom_light.visible = _boom_t < 0.3
+	if _boom_light.visible:
+		_boom_light.light_energy = 9.0 * (1.0 - _boom_t / 0.3)
 	for i in _tracers.size():
 		var t := _tracers[i]
 		if not t.visible:

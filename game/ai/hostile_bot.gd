@@ -1,0 +1,403 @@
+extends CharacterBody3D
+## Hostile training bot for Practice mode.
+## Patrols the port on the navmesh, spots the player with line-of-sight checks,
+## reacts after a short delay, then strafes and fires in bursts. Accuracy falls off
+## with distance and when the player is moving fast or crouched. Ragdolls on death.
+
+const Mannequin := preload("res://game/actors/mannequin.gd")
+
+enum AIState { PATROL, ENGAGE, SEARCH, DEAD }
+
+var bot_name: String = "BOT"
+var match_node: Node
+var player  # PlayerController
+var fx: Node
+var sfx: Node
+var world: Node
+var spawn_points: Array[Vector3] = []
+
+# Difficulty knobs
+var reaction_time: float = 0.45
+var accuracy: float = 0.32
+var damage_min: int = 9
+var damage_max: int = 14
+var view_range: float = 45.0
+
+var health: int = 100
+var state: int = AIState.PATROL
+var _model: Dictionary
+var _agent: NavigationAgent3D
+var _rng := RandomNumberGenerator.new()
+var _phase: float = 0.0
+var _sense_t: float = 0.0
+var _sees_player: bool = false
+var _seen_for: float = 0.0
+var _last_seen_pos := Vector3.ZERO
+var _lost_t: float = 0.0
+var _strafe_dir: float = 1.0
+var _strafe_t: float = 0.0
+var _burst_left: int = 0
+var _shot_t: float = 0.0
+var _burst_pause: float = 0.0
+var _flash_t: float = 10.0
+var _flash: MeshInstance3D
+var _respawn_t: float = -1.0
+var _patrol_target := Vector3.ZERO
+var _aim_pitch: float = 0.0
+var _repath_t: float = 0.0
+var _stuck_t: float = 0.0
+var _stuck_from := Vector3.ZERO
+
+
+func _ready() -> void:
+	_rng.randomize()
+	collision_layer = 1
+	collision_mask = 1
+	var body_col := CollisionShape3D.new()
+	var cap := CapsuleShape3D.new()
+	cap.radius = 0.32
+	cap.height = 1.55
+	body_col.shape = cap
+	body_col.position = Vector3(0, 0.78, 0)
+	add_child(body_col)
+	var head_col := CollisionShape3D.new()
+	var sph := SphereShape3D.new()
+	sph.radius = 0.15
+	head_col.shape = sph
+	head_col.position = Vector3(0, 1.66, 0)
+	add_child(head_col)
+	set_meta("hit_target", self)
+	_model = Mannequin.build(world, Color(0.62, 0.14, 0.12))
+	add_child(_model["root"] as Node3D)
+	_build_flash()
+	var tag := Label3D.new()
+	tag.text = bot_name
+	tag.position = Vector3(0, 2.05, 0)
+	tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	tag.font_size = 26
+	tag.pixel_size = 0.004
+	tag.outline_size = 6
+	tag.modulate = Color(1.0, 0.45, 0.4)
+	add_child(tag)
+	_agent = NavigationAgent3D.new()
+	_agent.path_desired_distance = 0.8
+	_agent.target_desired_distance = 1.0
+	_agent.radius = 0.4
+	_agent.height = 1.8
+	add_child(_agent)
+	_pick_patrol_target()
+
+
+func _build_flash() -> void:
+	_flash = MeshInstance3D.new()
+	var q := QuadMesh.new()
+	q.size = Vector2(0.3, 0.3)
+	_flash.mesh = q
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	mat.albedo_color = Color(1.0, 0.75, 0.4)
+	var g := Gradient.new()
+	g.set_color(0, Color(1, 1, 1, 1))
+	g.set_color(1, Color(1, 1, 1, 0))
+	var gt := GradientTexture2D.new()
+	gt.gradient = g
+	gt.fill = GradientTexture2D.FILL_RADIAL
+	gt.fill_from = Vector2(0.5, 0.5)
+	gt.fill_to = Vector2(1.0, 0.5)
+	mat.albedo_texture = gt
+	_flash.material_override = mat
+	_flash.visible = false
+	(_model["muzzle"] as Marker3D).add_child(_flash)
+
+
+# ------------------------------------------------------------------------------
+# Damage
+# ------------------------------------------------------------------------------
+
+func take_hit(damage: int, head_mult: float, pos: Vector3, normal: Vector3, shape: int) -> Dictionary:
+	if state == AIState.DEAD:
+		return {"damage": 0, "headshot": false, "killed": false, "surface": "flesh"}
+	var head := shape == 1
+	var dmg := int(round(damage * (head_mult if head else 1.0)))
+	health -= dmg
+	# Getting shot reveals the shooter.
+	if player != null:
+		_last_seen_pos = player.global_position
+		if state == AIState.PATROL:
+			state = AIState.SEARCH
+			_lost_t = 0.0
+	var killed := health <= 0
+	if killed:
+		_die(-normal * (6.0 if head else 4.0) + Vector3(0, 1.5, 0), "head" if head else "torso")
+		if match_node != null:
+			match_node.call("on_bot_killed", self, head)
+	return {"damage": dmg, "headshot": head, "killed": killed, "surface": "flesh"}
+
+
+func take_explosion(damage: int, from: Vector3) -> void:
+	if state == AIState.DEAD:
+		return
+	health -= damage
+	if health <= 0:
+		var dir := (global_position + Vector3.UP - from).normalized()
+		_die(dir * 9.0 + Vector3(0, 4.0, 0), "torso")
+		if match_node != null:
+			match_node.call("on_bot_killed", self, false)
+
+
+func _die(impulse: Vector3, part: String) -> void:
+	state = AIState.DEAD
+	health = 0
+	var root: Node3D = _model["root"]
+	Mannequin.make_ragdoll(get_parent(), _model, impulse, part)
+	root.visible = false
+	for c in get_children():
+		if c is CollisionShape3D:
+			(c as CollisionShape3D).disabled = true
+		elif c is Label3D:
+			(c as Label3D).visible = false
+	_respawn_t = 6.0
+	velocity = Vector3.ZERO
+
+
+func _respawn() -> void:
+	state = AIState.PATROL
+	health = 100
+	_seen_for = 0.0
+	_sees_player = false
+	var best := spawn_points[0] if not spawn_points.is_empty() else Vector3.ZERO
+	var best_score := -1.0
+	for sp in spawn_points:
+		var d: float = sp.distance_to(player.global_position) if player != null else 0.0
+		# avoid spawning on top of other bots
+		var crowd := 0.0
+		for other in get_parent().get_children():
+			if other != self and other is CharacterBody3D and (other as Node3D).global_position.distance_to(sp) < 4.0:
+				crowd += 30.0
+		var score := d - crowd + _rng.randf() * 15.0
+		if score > best_score:
+			best_score = score
+			best = sp
+	global_position = best + Vector3(_rng.randf_range(-1.5, 1.5), 0.0, _rng.randf_range(-1.5, 1.5))
+	velocity = Vector3.ZERO
+	(_model["root"] as Node3D).visible = true
+	for c in get_children():
+		if c is CollisionShape3D:
+			(c as CollisionShape3D).disabled = false
+		elif c is Label3D:
+			(c as Label3D).visible = true
+	_pick_patrol_target()
+
+
+# ------------------------------------------------------------------------------
+# AI
+# ------------------------------------------------------------------------------
+
+func _player_alive() -> bool:
+	return player != null and match_node != null and bool(match_node.call("is_local_alive"))
+
+
+func _eye() -> Vector3:
+	return global_position + Vector3(0, 1.6, 0)
+
+
+func _can_see_player() -> bool:
+	if not _player_alive():
+		return false
+	var target: Vector3 = player.global_position + Vector3(0, 1.3, 0)
+	var dist := _eye().distance_to(target)
+	if dist > view_range:
+		return false
+	# Field of view (wide) unless very close.
+	var fwd := -global_basis.z
+	var to_p := (target - _eye()).normalized()
+	if dist > 6.0 and fwd.dot(to_p) < -0.2 and state == AIState.PATROL:
+		return false
+	var q := PhysicsRayQueryParameters3D.create(_eye(), target, 1, [get_rid()])
+	var hit := get_world_3d().direct_space_state.intersect_ray(q)
+	return hit.is_empty() or hit.get("collider") == player
+
+
+func _pick_patrol_target() -> void:
+	if spawn_points.is_empty():
+		return
+	if player != null and _rng.randf() < 0.55:
+		# Hunt: head for the player's rough area (they don't know exactly where).
+		var p: Vector3 = player.global_position
+		_patrol_target = p + Vector3(_rng.randf_range(-12, 12), 0, _rng.randf_range(-12, 12))
+		_patrol_target.x = clampf(_patrol_target.x, -50.0, 50.0)
+		_patrol_target.z = clampf(_patrol_target.z, -50.0, 50.0)
+	else:
+		_patrol_target = spawn_points[_rng.randi() % spawn_points.size()] + Vector3(_rng.randf_range(-4, 4), 0, _rng.randf_range(-4, 4))
+	if _agent != null:
+		_agent.target_position = _patrol_target
+
+
+func _physics_process(delta: float) -> void:
+	if not is_on_floor():
+		velocity.y -= 22.0 * delta
+	else:
+		velocity.y = 0.0
+	_flash_t += delta
+	_flash.visible = _flash_t < 0.04
+	if state == AIState.DEAD:
+		_respawn_t -= delta
+		if _respawn_t <= 0.0:
+			_respawn()
+		return
+
+	_sense_t -= delta
+	if _sense_t <= 0.0:
+		_sense_t = 0.15
+		_sees_player = _can_see_player()
+	if _sees_player:
+		_seen_for += delta
+		_last_seen_pos = player.global_position
+		_lost_t = 0.0
+		state = AIState.ENGAGE
+	else:
+		_seen_for = 0.0
+		if state == AIState.ENGAGE:
+			state = AIState.SEARCH
+			_agent.target_position = _last_seen_pos
+		if state == AIState.SEARCH:
+			_lost_t += delta
+			if _lost_t > 6.0:
+				state = AIState.PATROL
+				_pick_patrol_target()
+
+	# Re-path regularly and recover when stuck.
+	_repath_t -= delta
+	_stuck_t += delta
+	if _stuck_t > 2.5:
+		if state != AIState.ENGAGE and global_position.distance_to(_stuck_from) < 0.6:
+			_pick_patrol_target()
+		_stuck_t = 0.0
+		_stuck_from = global_position
+	if _repath_t <= 0.0 and state == AIState.PATROL:
+		_repath_t = 3.0
+		_agent.target_position = _patrol_target
+
+	var move_target := Vector3.ZERO
+	var speed := 3.2
+	var face := Vector3.ZERO
+	match state:
+		AIState.PATROL:
+			if _agent.is_navigation_finished():
+				_pick_patrol_target()
+			move_target = _agent.get_next_path_position()
+		AIState.SEARCH:
+			speed = 4.0
+			_agent.target_position = _last_seen_pos
+			move_target = _agent.get_next_path_position()
+		AIState.ENGAGE:
+			face = player.global_position
+			var dist := global_position.distance_to(player.global_position)
+			_strafe_t -= delta
+			if _strafe_t <= 0.0:
+				_strafe_t = _rng.randf_range(0.7, 1.6)
+				_strafe_dir = -_strafe_dir if _rng.randf() < 0.75 else _strafe_dir
+			var to_p: Vector3 = (player.global_position - global_position)
+			to_p.y = 0.0
+			to_p = to_p.normalized()
+			var side := Vector3(-to_p.z, 0.0, to_p.x) * _strafe_dir
+			var wish := side
+			if dist > 20.0:
+				wish = (wish * 0.5 + to_p).normalized()
+				speed = 3.6
+			elif dist < 7.0:
+				wish = (wish - to_p * 0.6).normalized()
+				speed = 2.6
+			else:
+				speed = 2.4
+			_agent.target_position = global_position + wish * 2.5
+			move_target = _agent.get_next_path_position()
+			_update_shooting(delta, dist)
+
+	var horiz := Vector3.ZERO
+	if move_target != Vector3.ZERO:
+		var d := move_target - global_position
+		d.y = 0.0
+		if d.length() > 0.15:
+			horiz = d.normalized() * speed
+	velocity.x = lerpf(velocity.x, horiz.x, 1.0 - exp(-8.0 * delta))
+	velocity.z = lerpf(velocity.z, horiz.z, 1.0 - exp(-8.0 * delta))
+	move_and_slide()
+
+	# Facing: toward the player when engaging, otherwise along movement.
+	var look_dir := Vector3.ZERO
+	if face != Vector3.ZERO:
+		look_dir = face - global_position
+		var dy: float = (player.global_position.y + 1.2) - (global_position.y + 1.5)
+		_aim_pitch = lerpf(_aim_pitch, rad_to_deg(atan2(dy, Vector2(look_dir.x, look_dir.z).length())), 0.2)
+	else:
+		look_dir = Vector3(velocity.x, 0, velocity.z)
+		_aim_pitch = lerpf(_aim_pitch, 0.0, 0.1)
+	look_dir.y = 0.0
+	if look_dir.length() > 0.1:
+		var target_yaw := atan2(-look_dir.x, -look_dir.z)
+		rotation.y = lerp_angle(rotation.y, target_yaw, 1.0 - exp(-10.0 * delta))
+
+	var spd := Vector2(velocity.x, velocity.z).length()
+	_phase += spd * delta * 2.4
+	Mannequin.animate(_model, _phase, clampf(spd / 3.5, 0.0, 1.0), 0.0, _aim_pitch)
+
+
+func _update_shooting(delta: float, dist: float) -> void:
+	if _seen_for < reaction_time:
+		return
+	_shot_t -= delta
+	if _burst_left <= 0:
+		_burst_pause -= delta
+		if _burst_pause <= 0.0:
+			_burst_left = _rng.randi_range(3, 6)
+		return
+	if _shot_t > 0.0:
+		return
+	_shot_t = 0.1
+	_burst_left -= 1
+	if _burst_left <= 0:
+		_burst_pause = _rng.randf_range(0.45, 1.0)
+	_fire(dist)
+
+
+func _fire(dist: float) -> void:
+	_flash_t = 0.0
+	var muzzle: Marker3D = _model["muzzle"]
+	var from := muzzle.global_position
+	if sfx != null:
+		sfx.play_at("shot_rifle", from, -1.0)
+	var pspeed: float = Vector2(player.velocity.x, player.velocity.z).length()
+	var chance := accuracy * clampf(1.15 - dist / 55.0, 0.15, 1.0)
+	chance *= lerpf(1.0, 0.55, clampf(pspeed / 9.0, 0.0, 1.0))
+	if player.state_machine.get_state_name() in ["CROUCH", "SLIDE"]:
+		chance *= 0.8
+	var target: Vector3 = player.global_position + Vector3(0, 1.2, 0)
+	if _rng.randf() < chance:
+		var dmg := _rng.randi_range(damage_min, damage_max)
+		match_node.call("damage_local", dmg, global_position + Vector3(0, 1.5, 0), bot_name, "RIFLE", false)
+		if fx != null and _rng.randf() < 0.4:
+			fx.tracer(from, target)
+		return
+	# Miss: bullet lands near the player.
+	var miss := target + Vector3(_rng.randf_range(-1.2, 1.2), _rng.randf_range(-0.9, 0.9), _rng.randf_range(-1.2, 1.2))
+	var dir := (miss - from).normalized()
+	var q := PhysicsRayQueryParameters3D.create(from, from + dir * 80.0, 1, [get_rid(), player.get_rid()])
+	var hit := get_world_3d().direct_space_state.intersect_ray(q)
+	var end := from + dir * 80.0
+	if not hit.is_empty():
+		end = hit["position"]
+		if fx != null:
+			var surface := "concrete"
+			var col: Object = hit.get("collider")
+			if col != null and col.has_meta("surface"):
+				surface = String(col.get_meta("surface"))
+			fx.impact(end, hit["normal"], surface, col)
+	if fx != null and _rng.randf() < 0.5:
+		fx.tracer(from, end)
+	# Near-miss crack when the bullet passes close to the player.
+	if sfx != null and _rng.randf() < 0.4:
+		sfx.play_at("whiz", player.global_position + dir * 0.5, -4.0, 0.2)

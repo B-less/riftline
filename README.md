@@ -20,6 +20,19 @@ Godot **4.5 or newer** (uses the AgX tonemapper). Mobile renderer.
 - `game/fx/fx.gd` – bullet-hole decals, sparks/dust/splinters, shell casings, tracers, dropped mags, damage numbers
 - `game/audio/sfx.gd` – every sound synthesised at startup (drop `.ogg` files in `assets/audio/` to override)
 - `game/range/shooting_range.gd` – pop-up targets and strafing training bots
+- `game/ai/hostile_bot.gd` – Practice-mode bots that fight back
+- `game/actors/mannequin.gd` – soldier body + box ragdolls (bots and LAN players)
+- `game/combat/grenades.gd` – frag grenades
+- `game/net/match.gd` – practice/host/client sessions, health, deaths, respawns, scores, all LAN RPCs
+- `game/net/remote_avatar.gd`, `game/net/lan_discovery.gd` – other players, room discovery
+- `game/ui/main_menu.gd` – title / lobby screen
+
+## Game modes
+- **Practice**: you vs hostile bots (Easy / Normal / Hard, 2–8 bots). Bots patrol the port on a navmesh, hunt you, react after a short delay, strafe and fire in bursts, and ragdoll when killed. Health regenerates after 5 s out of combat.
+- **LAN multiplayer** (free-for-all, first to 20 kills, up to 16 players): one phone taps **HOST GAME**, everyone else on the same Wi-Fi or hotspot taps the game in the list (or types the host IP shown at the top of the host's screen) and **JOIN**. The host keeps health, kills and respawns; each phone simulates its own movement and shooting for zero-lag feel.
+
+## Grenades
+**NADE** button: 2 frag grenades per life (Practice restocks one every 20 s). Bouncing physics, 2.4 s fuse, 6.5 m blast with line-of-sight damage, fireball, smoke, debris, scorch mark, camera shake. Works over LAN.
 
 ## Weapons
 | Weapon | Type | Mag | Notes |
@@ -37,6 +50,9 @@ MENU has sensitivity, FOV, gyro, animation intensity, graphics preset and the HU
 ## Graphics presets
 Low / Medium / High in **MENU → Graphics**. On first launch the game measures your FPS and picks one automatically (saved to `user://graphics.cfg`).
 
+## Building the APK
+`export_presets.cfg` already has an Android preset with the **Internet / Wi-Fi permissions LAN play needs**. In Godot: Project → Export → Android → Export Project.
+
 ## Status
 - [x] Phase 1 – movement state machine, camera feel, touch controls, greybox port map
 - [x] Phase 2 – realistic materials, lighting, environment
@@ -44,3 +60,4 @@ Low / Medium / High in **MENU → Graphics**. On first launch the game measures 
 - [x] Phase 4 – inspect system
 - [x] Phase 5 – SMG, pistol, knife
 - [x] Phase 6 – audio, decals, particles, polish
+- [x] Hostile bots with ragdolls, grenades, LAN multiplayer

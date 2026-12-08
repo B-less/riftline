@@ -14,6 +14,10 @@ const Clips := preload("res://game/weapons/clips.gd")
 signal hit_confirmed(killed: bool, headshot: bool)
 signal ammo_changed
 signal weapon_changed(weapon_name: String)
+signal grenade_thrown(from: Vector3, velocity: Vector3)
+signal grenades_changed(count: int)
+## For LAN play: every shot (start, end, weapon index).
+signal fired(from: Vector3, to: Vector3, weapon_idx: int)
 
 var player  # PlayerController (untyped: inner class of main.gd)
 var camera: Camera3D
@@ -146,6 +150,10 @@ var _flash_t: float = 10.0
 var slide_locked: bool = false
 var _melee_alt: bool = false
 var _pending_swap: int = -1
+var grenades_left: int = 2
+const MAX_GRENADES := 2
+var alive: bool = true
+var grenade_factory: Callable
 var _rng := RandomNumberGenerator.new()
 
 
@@ -173,6 +181,9 @@ func setup(p_player: Node3D, p_camera: Camera3D, p_world: Node, p_fx: Node, p_sf
 			"ammo": int(def["mag"]), "reserve": int(def["reserve"]), "drawn": false,
 		}
 		_add_muzzle_flash(w)
+		var lh: Node3D = model["parts"]["lh"]
+		var lh_rest: Transform3D = lh.get_meta("rest")
+		clips["throw"] = Clips.throw_clip(lh_rest.origin)
 		weapons.append(w)
 	_arm_r = models.build_forearm()
 	_arm_l = models.build_forearm()
@@ -265,6 +276,60 @@ func select_weapon(idx: int) -> void:
 	_play(current()["clips"]["holster"], "holster")
 
 
+func request_grenade() -> void:
+	if not alive or grenades_left <= 0:
+		return
+	if action_kind in ["holster", "equip", "first_draw", "throw"]:
+		return
+	_cancel_action()
+	trigger_held = false
+	for w in weapons:
+		_hand_grenade(w).visible = false
+	_play(current()["clips"]["throw"], "throw")
+	_arm_l.visible = true
+	(current()["model"]["parts"]["lh"] as Node3D).visible = true
+
+
+func _hand_grenade(w: Dictionary) -> Node3D:
+	if w.has("hand_grenade"):
+		return w["hand_grenade"]
+	var lh: Node3D = w["model"]["parts"]["lh"]
+	var g: Node3D
+	if grenade_factory.is_valid():
+		g = grenade_factory.call()
+	else:
+		g = Node3D.new()
+	g.position = Vector3(0.0, 0.0, -0.035)
+	g.visible = false
+	for mi in g.find_children("*", "MeshInstance3D", true, false):
+		(mi as MeshInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	lh.add_child(g)
+	w["hand_grenade"] = g
+	return g
+
+
+## Death / respawn
+func set_alive(on: bool) -> void:
+	alive = on
+	_cancel_action()
+	trigger_held = false
+	pivot.visible = on
+	_arm_r.visible = on
+	_arm_l.visible = on and not is_melee()
+	if on:
+		_play(current()["clips"]["equip"], "equip")
+
+
+func refill() -> void:
+	for w in weapons:
+		w["ammo"] = int(w["def"]["mag"])
+		w["reserve"] = int(w["def"]["reserve"])
+	grenades_left = MAX_GRENADES
+	slide_locked = false
+	ammo_changed.emit()
+	grenades_changed.emit(grenades_left)
+
+
 func set_showcase(on: bool) -> void:
 	showcase = on
 	showcase_cam.current = on
@@ -314,6 +379,11 @@ func _cancel_action() -> void:
 		_blend[part_name] = [s[0], rot]
 	if action_kind == "reload":
 		_restore_mag_visibility()
+	if action_kind == "throw":
+		_hand_grenade(current()).visible = false
+		if is_melee():
+			_arm_l.visible = false
+			(current()["model"]["parts"]["lh"] as Node3D).visible = false
 	action = {}
 	action_kind = ""
 
@@ -377,6 +447,9 @@ func _update_action(delta: float) -> void:
 			_select(_pending_swap, false)
 		elif kind == "reload":
 			_restore_mag_visibility()
+		elif kind == "throw" and is_melee():
+			_arm_l.visible = false
+			(current()["model"]["parts"]["lh"] as Node3D).visible = false
 
 
 func _on_event(ev: String) -> void:
@@ -399,6 +472,16 @@ func _on_event(ev: String) -> void:
 		"slide_release":
 			slide_locked = false
 			_play_sound("bolt_fwd", -2.0)
+		"grenade_show":
+			_hand_grenade(w).visible = true
+		"throw_release":
+			_hand_grenade(w).visible = false
+			grenades_left -= 1
+			grenades_changed.emit(grenades_left)
+			var b := camera.global_basis
+			var from := camera.global_position - b.z * 0.45 - b.x * 0.12 - b.y * 0.05
+			var vel: Vector3 = -b.z * 17.0 + Vector3.UP * 3.5 + player.velocity
+			grenade_thrown.emit(from, vel)
 		"melee_hit":
 			_melee(false)
 		"melee_heavy":
@@ -460,6 +543,10 @@ func _on_mantle() -> void:
 func _process(delta: float) -> void:
 	if player == null or weapons.is_empty():
 		return
+	if not alive:
+		trigger_held = false
+		_update_action(delta)
+		return
 	_time += delta
 	_since_shot += delta
 	_bolt_kick_t += delta
@@ -484,7 +571,7 @@ func _approach(v: float, target: float, rate: float, delta: float) -> float:
 func _update_weights(delta: float) -> void:
 	var state: String = player.state_machine.get_state_name()
 	var ads_held: bool = player.get("is_ads_held")
-	var busy := action_kind in ["reload", "holster", "equip", "first_draw", "mantle"]
+	var busy := action_kind in ["reload", "holster", "equip", "first_draw", "mantle", "throw"]
 	var melee := is_melee()
 
 	# Inspect cancels into aim / sprint.
@@ -584,6 +671,7 @@ func _fire(w: Dictionary) -> void:
 	if not hit.is_empty():
 		end_point = hit["position"]
 		_apply_hit(hit, int(def["damage"]), float(def["head_mult"]))
+	fired.emit(from, end_point, cur)
 
 	var markers: Dictionary = w["model"]["markers"]
 	var muzzle: Marker3D = markers["muzzle"]
