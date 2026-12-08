@@ -55,6 +55,8 @@ var _aim_pitch: float = 0.0
 var _repath_t: float = 0.0
 var _stuck_t: float = 0.0
 var _stuck_from := Vector3.ZERO
+var _goal := Vector3.ZERO      # where we're heading (used directly until the navmesh exists)
+var _nav_live: bool = false    # true once the baked navmesh is on the map
 
 
 func _ready() -> void:
@@ -338,9 +340,8 @@ func _pick_patrol_target() -> void:
 			_patrol_target = br.call("safe_point", _rng)
 		else:
 			_patrol_target = spawn_points[_rng.randi() % spawn_points.size()] + Vector3(_rng.randf_range(-6, 6), 0, _rng.randf_range(-6, 6))
-		_patrol_target = NavigationServer3D.map_get_closest_point(get_world_3d().navigation_map, _patrol_target)
-		if _agent != null:
-			_agent.target_position = _patrol_target
+		_nav_to(_patrol_target)
+		_patrol_target = _goal
 		return
 	if player != null and _rng.randf() < (0.3 if ffa else 0.55):
 		# Hunt: head for the player's rough area (they don't know exactly where).
@@ -350,8 +351,53 @@ func _pick_patrol_target() -> void:
 		_patrol_target.z = clampf(_patrol_target.z, -50.0, 50.0)
 	else:
 		_patrol_target = spawn_points[_rng.randi() % spawn_points.size()] + Vector3(_rng.randf_range(-4, 4), 0, _rng.randf_range(-4, 4))
-	if _agent != null:
-		_agent.target_position = _patrol_target
+	_nav_to(_patrol_target)
+	_patrol_target = _goal
+
+
+# ------------------------------------------------------------------------------
+# Navigation helpers. The navmesh is baked on a background thread, so for the
+# first moments of a match the map is empty. Querying a path then makes Godot
+# log "not expect to not find the most reachable polygons", so until the mesh is
+# live the bot just walks straight at its goal.
+# ------------------------------------------------------------------------------
+
+func _nav_ok() -> bool:
+	if _nav_live:
+		return true
+	if _agent == null or not is_inside_tree():
+		return false
+	var map := get_world_3d().navigation_map
+	if NavigationServer3D.map_get_iteration_id(map) == 0:
+		return false
+	_nav_live = NavigationServer3D.map_get_closest_point_owner(map, global_position).is_valid()
+	if _nav_live:
+		# Mesh just came online: hand the goal we were walking toward to the agent.
+		_agent.target_position = NavigationServer3D.map_get_closest_point(map, _goal)
+	return _nav_live
+
+
+func _nav_to(pos: Vector3) -> void:
+	if _nav_ok():
+		# Snap the goal onto the navmesh so the query always has a real end polygon.
+		pos = NavigationServer3D.map_get_closest_point(get_world_3d().navigation_map, pos)
+		if _agent.target_position.distance_squared_to(pos) > 0.04:
+			_agent.target_position = pos
+	_goal = pos
+
+
+func _nav_next() -> Vector3:
+	if _nav_ok():
+		return _agent.get_next_path_position()
+	return _goal
+
+
+func _nav_done() -> bool:
+	if _nav_ok():
+		return _agent.is_navigation_finished()
+	var d := _goal - global_position
+	d.y = 0.0
+	return d.length() < 1.0
 
 
 func _physics_process(delta: float) -> void:
@@ -389,7 +435,7 @@ func _physics_process(delta: float) -> void:
 		_seen_for = 0.0
 		if state == AIState.ENGAGE:
 			state = AIState.SEARCH
-			_agent.target_position = _last_seen_pos
+			_nav_to(_last_seen_pos)
 		if state == AIState.SEARCH:
 			_lost_t += delta
 			if _lost_t > 6.0:
@@ -408,20 +454,20 @@ func _physics_process(delta: float) -> void:
 		_repath_t = 3.0
 		if team == 0 and _br() != null:
 			_pick_patrol_target()
-		_agent.target_position = _patrol_target
+		_nav_to(_patrol_target)
 
 	var move_target := Vector3.ZERO
 	var speed := 3.2
 	var face := Vector3.ZERO
 	match state:
 		AIState.PATROL:
-			if _agent.is_navigation_finished():
+			if _nav_done():
 				_pick_patrol_target()
-			move_target = _agent.get_next_path_position()
+			move_target = _nav_next()
 		AIState.SEARCH:
 			speed = 4.0
-			_agent.target_position = _last_seen_pos
-			move_target = _agent.get_next_path_position()
+			_nav_to(_last_seen_pos)
+			move_target = _nav_next()
 		AIState.ENGAGE:
 			face = _target.global_position
 			var dist := global_position.distance_to(_target.global_position)
@@ -442,8 +488,9 @@ func _physics_process(delta: float) -> void:
 				speed = 2.6
 			else:
 				speed = 2.4
-			_agent.target_position = global_position + wish * 2.5
-			move_target = _agent.get_next_path_position()
+			# Short combat strafes steer directly: re-querying a path every frame
+			# is wasted work on a phone and often targets a spot off the navmesh.
+			move_target = global_position + wish * 2.5
 			_update_shooting(delta, dist)
 
 	var horiz := Vector3.ZERO

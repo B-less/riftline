@@ -887,7 +887,7 @@ func _bake_nav() -> void:
 	nm.geometry_collision_mask = 1
 	nm.cell_size = 0.35
 	nm.cell_height = 0.25
-	nm.agent_radius = 0.5
+	nm.agent_radius = 0.7   # must be a whole number of cells (2 x 0.35), or Godot rounds it up and warns
 	nm.agent_height = 1.75
 	nm.agent_max_climb = 0.5
 	nm.agent_max_slope = 40.0
