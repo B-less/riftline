@@ -167,6 +167,8 @@ func _autostart() -> void:
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("--name="):
 			game.local_name = a.substr(7)
+		elif a.begins_with("--lobby="):
+			game.lobby_time_override = float(a.substr(8))
 	for a in OS.get_cmdline_user_args():
 		if a == "--practice":
 			_enter_game()

@@ -33,6 +33,14 @@ var fx: Node
 var sfx: Node
 var grenades: Node
 var pickups: Node
+# Waiting lobby before every match
+const LOBBY_BOTS := 8.0
+const LOBBY_LAN := 30.0
+var lobby_time_override: float = -1.0
+var in_lobby: bool = false
+var lobby_left: float = 0.0
+var _lobby_len: float = 0.0
+var _lobby_sync_t: float = 0.0
 var _protect_t: float = 0.0   # spawn protection
 var discovery: Node
 
@@ -46,6 +54,7 @@ var _emote_len: float = 0.0
 var _emote_orbit: float = 0.0
 var difficulty: int = 1
 var ffa: bool = false                 # Free-for-all vs bots (practice otherwise)
+var mode_label: String = ""          # shown in lobby (e.g. BATTLE ROYALE - SQUADS)
 const FFA_TIME := 480.0               # 8-minute matches
 var match_time: float = 0.0
 var _ffa_over_t: float = -1.0
@@ -229,9 +238,10 @@ func start_practice(difficulty_idx: int, bot_count: int, p_ffa: bool = false) ->
 		b.ffa = ffa
 		add_child(b)
 		b.global_position = spawn_points[(i * 5 + 3) % spawn_points.size()] + Vector3(randf_range(-1.5, 1.5), 0, randf_range(-1.5, 1.5))
+		b.visible = false
 		_bots.append(b)
-	_spawn_local(_pick_spawn([]))
 	mode_changed.emit(mode)
+	_begin_lobby(LOBBY_BOTS)
 
 
 func host_game() -> String:
@@ -249,8 +259,9 @@ func host_game() -> String:
 	var ips := Discovery.local_ips()
 	host_ip = ips[0] if not ips.is_empty() else "?"
 	discovery.start_broadcast(func() -> Array: return [local_name, roster.size(), PORT])
-	_spawn_local(_pick_spawn([]))
+	_alive_srv = {1: false}
 	mode_changed.emit(mode)
+	_begin_lobby(LOBBY_LAN)
 	hud_event.emit("roster", {})
 	return ""
 
@@ -287,6 +298,7 @@ func leave(to_menu: bool = true) -> void:
 	alive = false
 	_respawn_t = -1.0
 	_match_over = false
+	in_lobby = false
 	if pickups != null:
 		pickups.call("clear_drops")
 	_ffa_over_t = -1.0
@@ -325,6 +337,7 @@ func _enemy_positions() -> Array:
 
 
 func _spawn_local(pos: Vector3) -> void:
+	in_lobby = false
 	alive = true
 	health = 100
 	_since_damage = 10.0
@@ -457,6 +470,9 @@ func _add_feed(killer: String, victim: String, weapon: String, head: bool) -> vo
 
 func _process(delta: float) -> void:
 	_update_emote(delta)
+	_update_lobby(delta)
+	if in_lobby and mode == Mode.CLIENT:
+		lobby_left = maxf(0.0, lobby_left - delta)
 	_protect_t -= delta
 	for e in kill_feed:
 		e["t"] = float(e["t"]) + delta
@@ -467,7 +483,7 @@ func _process(delta: float) -> void:
 		k = 1.0 - pow(1.0 - k, 3.0)
 		player.camera_feel.extra_drop = 1.15 * k
 		player.camera_feel.extra_roll = 35.0 * k
-	if mode == Mode.PRACTICE and ffa:
+	if mode == Mode.PRACTICE and ffa and not in_lobby:
 		if _match_over:
 			_ffa_over_t -= delta
 			if _ffa_over_t <= 0.0:
@@ -708,9 +724,13 @@ func _net_hello(player_name: String, outfit_name: String = "Urban", gun: String 
 		clean = "Player%d" % (id % 1000)
 	roster[id] = {"name": clean, "kills": 0, "deaths": 0, "outfit": outfit_name, "gun": gun}
 	_hp[id] = 100
-	_alive_srv[id] = true
 	_net_roster.rpc(roster)
 	_net_notice.rpc("%s joined" % clean)
+	if in_lobby:
+		_alive_srv[id] = false
+		_net_lobby.rpc_id(id, lobby_left, _lobby_len)
+		return
+	_alive_srv[id] = true
 	# Tell the newcomer about everyone's current life state, then spawn them.
 	for pid: int in _alive_srv.keys():
 		if pid != id and not bool(_alive_srv[pid]):
@@ -863,6 +883,14 @@ func _server_restart_match() -> void:
 
 
 func _server_tick(delta: float) -> void:
+	if in_lobby:
+		_lobby_sync_t -= delta
+		if _lobby_sync_t <= 0.0:
+			_lobby_sync_t = 1.0
+			_net_lobby.rpc(lobby_left, _lobby_len)
+		if lobby_left <= 0.0:
+			_server_begin()
+		return
 	for id: int in _respawn_srv.keys():
 		var t: float = float(_respawn_srv[id]) - delta
 		_respawn_srv[id] = t
@@ -887,6 +915,111 @@ func _server_tick(delta: float) -> void:
 	# Respawn timer display for the host's own player
 	if not alive and _respawn_srv.has(1):
 		hud_event.emit("respawn_timer", {"t": float(_respawn_srv[1])})
+
+
+# ==============================================================================
+# LOBBY
+# ==============================================================================
+
+func _begin_lobby(default_len: float) -> void:
+	_lobby_len = default_len if lobby_time_override < 0.0 else lobby_time_override
+	lobby_left = _lobby_len
+	in_lobby = true
+	alive = false
+	player.set("frozen", true)
+	weapons.set_alive(false)
+	var p: Vector3 = spawn_points[0]
+	player.global_position = p
+	hud_event.emit("lobby", {})
+	if _lobby_len <= 0.0:
+		lobby_left = 0.0
+		if mode == Mode.HOST:
+			_server_begin()
+		else:
+			_start_local_match()
+
+
+func _update_lobby(delta: float) -> void:
+	if not in_lobby:
+		return
+	lobby_left = maxf(0.0, lobby_left - delta)
+	if mode == Mode.PRACTICE:
+		# Bots trickle in during the countdown.
+		var shown := clampf((_lobby_len - lobby_left) / maxf(0.5, _lobby_len - 2.0), 0.0, 1.0)
+		for i in _bots.size():
+			var b := _bots[i] as Node3D
+			if not b.visible and float(i + 1) / float(_bots.size()) <= shown + 0.001:
+				b.visible = true
+				hud_event.emit("lobby", {})
+		if lobby_left <= 0.0:
+			_start_local_match()
+
+
+func _start_local_match() -> void:
+	in_lobby = false
+	for b in _bots:
+		(b as Node3D).visible = true
+	match_time = 0.0
+	kills = 0
+	deaths = 0
+	kill_feed.clear()
+	hud_event.emit("lobby_end", {})
+	_spawn_local(_pick_spawn(_enemy_positions()))
+
+
+## Host: START NOW button.
+func start_now() -> void:
+	if in_lobby and (mode == Mode.HOST or mode == Mode.PRACTICE):
+		lobby_left = 0.0
+
+
+func _server_begin() -> void:
+	in_lobby = false
+	_net_lobby.rpc(-1.0, 0.0)
+	for id: int in roster.keys():
+		roster[id]["kills"] = 0
+		roster[id]["deaths"] = 0
+		_hp[id] = 100
+		_alive_srv[id] = true
+	_net_roster.rpc(roster)
+	var taken: Array = []
+	for id: int in roster.keys():
+		var sp := _pick_spawn(taken)
+		taken.append(sp)
+		_net_respawned.rpc(id, sp)
+
+
+@rpc("authority", "call_local", "reliable")
+func _net_lobby(left: float, total: float) -> void:
+	if mode == Mode.HOST:
+		if left < 0.0:
+			hud_event.emit("lobby_end", {})
+		return
+	if left < 0.0:
+		in_lobby = false
+		hud_event.emit("lobby_end", {})
+		return
+	if not in_lobby:
+		in_lobby = true
+		alive = false
+		player.set("frozen", true)
+		weapons.set_alive(false)
+	lobby_left = left
+	_lobby_len = total
+	hud_event.emit("lobby", {})
+
+
+func lobby_names() -> Array:
+	var out: Array = []
+	if mode == Mode.PRACTICE:
+		out.append(local_name)
+		for b in _bots:
+			if (b as Node3D).visible:
+				out.append(String(b.get("bot_name")))
+	else:
+		for id: int in roster.keys():
+			out.append(String(roster[id]["name"]))
+	return out
 
 
 func scoreboard() -> Array:

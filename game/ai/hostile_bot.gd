@@ -494,7 +494,7 @@ func _fire(dist: float) -> void:
 
 
 func _match_frozen() -> bool:
-	return match_node != null and bool(match_node.get("_match_over"))
+	return match_node != null and (bool(match_node.get("_match_over")) or bool(match_node.get("in_lobby")))
 
 
 func _fire_at_bot(from: Vector3, dist: float) -> void:

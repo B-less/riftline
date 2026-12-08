@@ -21,10 +21,16 @@ var _multi := 0
 var _last_kill_t := -10.0
 var _last_killer := ""
 var _first_blood := true
+var _lobby: PanelContainer
+var _lobby_title: Label
+var _lobby_mode: Label
+var _lobby_clock: Label
+var _lobby_list: GridContainer
+var _lobby_start: Button
 
 
 func setup() -> void:
-	layer = 2
+	layer = 10
 	_pick_btn = Button.new()
 	_pick_btn.add_to_group("hud_block")
 	_pick_btn.custom_minimum_size = Vector2(210, 66)
@@ -67,14 +73,109 @@ func setup() -> void:
 	_medal_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_medal_box)
 
+	_build_lobby()
 	game.hud_event.connect(_on_event)
 	pickups.picked.connect(func(text: String) -> void:
 		_medal(text, Color(1.0, 0.85, 0.45), 20, false)
 	)
 
 
+func _build_lobby() -> void:
+	_lobby = PanelContainer.new()
+	_lobby.set_anchors_preset(Control.PRESET_CENTER)
+	_lobby.offset_left = -300.0
+	_lobby.offset_right = 300.0
+	_lobby.offset_top = -190.0
+	_lobby.offset_bottom = 190.0
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.04, 0.05, 0.07, 0.9)
+	sb.set_corner_radius_all(12)
+	sb.border_width_top = 4
+	sb.border_color = Color(1.0, 0.62, 0.15)
+	sb.content_margin_left = 22
+	sb.content_margin_right = 22
+	sb.content_margin_top = 16
+	sb.content_margin_bottom = 16
+	_lobby.add_theme_stylebox_override("panel", sb)
+	_lobby.visible = false
+	add_child(_lobby)
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 8)
+	_lobby.add_child(v)
+	_lobby_mode = Label.new()
+	_lobby_mode.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_lobby_mode.add_theme_font_size_override("font_size", 15)
+	_lobby_mode.add_theme_color_override("font_color", Color(1.0, 0.7, 0.3))
+	v.add_child(_lobby_mode)
+	_lobby_title = Label.new()
+	_lobby_title.text = "WAITING FOR PLAYERS"
+	_lobby_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_lobby_title.add_theme_font_size_override("font_size", 26)
+	v.add_child(_lobby_title)
+	_lobby_clock = Label.new()
+	_lobby_clock.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_lobby_clock.add_theme_font_size_override("font_size", 46)
+	_lobby_clock.add_theme_color_override("font_color", Color(1.0, 0.85, 0.45))
+	v.add_child(_lobby_clock)
+	_lobby_list = GridContainer.new()
+	_lobby_list.columns = 3
+	_lobby_list.add_theme_constant_override("h_separation", 18)
+	_lobby_list.add_theme_constant_override("v_separation", 4)
+	_lobby_list.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	v.add_child(_lobby_list)
+	_lobby_start = Button.new()
+	_lobby_start.text = "START NOW"
+	_lobby_start.add_to_group("hud_block")
+	_lobby_start.custom_minimum_size = Vector2(0, 52)
+	_lobby_start.add_theme_font_size_override("font_size", 20)
+	var bs := StyleBoxFlat.new()
+	bs.bg_color = Color(1.0, 0.62, 0.15)
+	bs.set_corner_radius_all(8)
+	_lobby_start.add_theme_stylebox_override("normal", bs)
+	_lobby_start.add_theme_stylebox_override("hover", bs)
+	_lobby_start.add_theme_stylebox_override("pressed", bs)
+	_lobby_start.add_theme_color_override("font_color", Color(0.08, 0.05, 0.02))
+	_lobby_start.add_theme_color_override("font_pressed_color", Color(0.08, 0.05, 0.02))
+	_lobby_start.add_theme_color_override("font_hover_color", Color(0.08, 0.05, 0.02))
+	_lobby_start.pressed.connect(func() -> void: game.call("start_now"))
+	v.add_child(_lobby_start)
+
+
+func _refresh_lobby() -> void:
+	for c in _lobby_list.get_children():
+		c.queue_free()
+	var names: Array = game.call("lobby_names")
+	for n in names:
+		var l := Label.new()
+		l.text = "• " + String(n)
+		l.add_theme_font_size_override("font_size", 16)
+		if String(n) == String(game.get("local_name")):
+			l.add_theme_color_override("font_color", Color(1.0, 0.85, 0.4))
+		_lobby_list.add_child(l)
+	var m := int(game.get("mode"))
+	var mode_name := "LAN MATCH"
+	if m == 1:
+		mode_name = "FREE-FOR-ALL" if bool(game.get("ffa")) else "PRACTICE"
+	if game.get("mode_label") != null and String(game.get("mode_label")) != "":
+		mode_name = String(game.get("mode_label"))
+	_lobby_mode.text = "%s  •  %d PLAYERS" % [mode_name, names.size()]
+	_lobby_start.visible = m == 1 or m == 2
+
+
 func _process(_delta: float) -> void:
-	var in_game: bool = touch_hud.visible and int(game.get("mode")) != 0
+	var lob: bool = touch_hud.visible and bool(game.get("in_lobby"))
+	if lob != _lobby.visible:
+		for btn in (touch_hud.get("_buttons") as Dictionary).values():
+			(btn as CanvasItem).visible = not lob
+		var ch := touch_hud.get("_crosshair") as CanvasItem
+		if ch != null:
+			ch.visible = not lob
+	_lobby.visible = lob
+	if lob:
+		var t := float(game.get("lobby_left"))
+		_lobby_clock.text = "%d:%02d" % [int(ceil(t)) / 60, int(ceil(t)) % 60]
+		_lobby_title.text = "WAITING FOR PLAYERS" if t > 3.0 else "MATCH STARTING"
+	var in_game: bool = touch_hud.visible and int(game.get("mode")) != 0 and not lob
 	_radar.visible = in_game
 	var f: Dictionary = pickups.get("focus")
 	_pick_btn.visible = in_game and not f.is_empty()
@@ -139,6 +240,11 @@ func _draw_radar() -> void:
 
 func _on_event(kind: String, data: Dictionary) -> void:
 	match kind:
+		"lobby":
+			_refresh_lobby()
+		"roster":
+			if bool(game.get("in_lobby")):
+				_refresh_lobby()
 		"feed":
 			var feed: Array = game.get("kill_feed")
 			if feed.is_empty():
