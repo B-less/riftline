@@ -515,9 +515,11 @@ func drop_mag(source: Node3D, velocity: Vector3) -> void:
 	var copy := source.duplicate() as Node3D
 	copy.transform = Transform3D.IDENTITY
 	copy.visible = true
-	for child in copy.get_children():
-		if child is MeshInstance3D:
-			(child as MeshInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	for child in copy.find_children("*", "MeshInstance3D", true, false):
+		var mi := child as MeshInstance3D
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+		if mi.name == "DropMesh":
+			mi.visible = true
 	b.add_child(copy)
 	var col := CollisionShape3D.new()
 	var shape := BoxShape3D.new()

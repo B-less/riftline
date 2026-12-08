@@ -107,7 +107,13 @@ func _setup_menu() -> void:
 	menu.world = world
 	add_child(menu)
 	game.local_outfit = menu.outfit
+	game.local_gun = menu.primary
 	weapons.set_camo(menu.camo)
+	weapons.set_primary(menu.primary)
+	menu.primary_changed.connect(func(g: String) -> void:
+		weapons.set_primary(g)
+		game.local_gun = g
+	)
 	menu.loadout_changed.connect(func(o: String, c: String) -> void:
 		game.set_outfit(o)
 		weapons.set_camo(c)
@@ -503,6 +509,8 @@ class CameraFeel extends Node3D:
 	## Death camera (set by the match): drop towards the floor and roll.
 	var extra_drop: float = 0.0
 	var extra_roll: float = 0.0
+	## Scope zoom (0 = none), set by the weapon system.
+	var fov_override: float = 0.0
 	var _current_fov: float = 78.0
 	var _current_roll_deg: float = 0.0
 	var _current_lean_x: float = 0.0
@@ -555,7 +563,9 @@ class CameraFeel extends Node3D:
 			return
 
 		var target_fov := config.base_fov
-		if is_ads and state != MovementStateMachine.State.SLIDE:
+		if fov_override > 0.0:
+			target_fov = fov_override
+		elif is_ads and state != MovementStateMachine.State.SLIDE:
 			target_fov += config.ads_fov_shift
 		elif state == MovementStateMachine.State.SPRINT:
 			target_fov += config.sprint_fov_boost
@@ -641,6 +651,8 @@ class PlayerController extends CharacterBody3D:
 	var sprint_blocked: bool = false
 	## No movement / look input (menus, death).
 	var frozen: bool = false
+	## Lower look speed while scoped in.
+	var scope_sens_mult: float = 1.0
 
 	var move_config: MovementConfig = MovementConfig.new()
 	var cam_config: CameraConfig = CameraConfig.new()
@@ -735,7 +747,7 @@ class PlayerController extends CharacterBody3D:
 		if frozen:
 			return
 		var mult := ctrl_config.ads_sensitivity_mult if is_ads_held else 1.0
-		var sens := ctrl_config.look_sensitivity * mult
+		var sens := ctrl_config.look_sensitivity * mult * scope_sens_mult
 		_yaw_deg -= delta_px.x * sens
 		_pitch_deg = clampf(_pitch_deg - delta_px.y * sens, ctrl_config.pitch_min_deg, ctrl_config.pitch_max_deg)
 		_apply_look_rotation()
@@ -1506,6 +1518,26 @@ class TouchHUD extends CanvasLayer:
 		var gap := _crosshair_spread
 		var line_len := 8.0
 		var col := Color(0.96, 0.98, 1.0, 0.88)
+		if weapons != null and weapons.is_scoped():
+			# Scope view: dark ring around the lens, fine reticle with mil dots.
+			var sz := _crosshair.size
+			var r := minf(sz.x, sz.y) * 0.47
+			var w := maxf(sz.x, sz.y) * 1.2
+			_crosshair.draw_arc(c, r + w * 0.5, 0.0, TAU, 96, Color(0, 0, 0, 1), w, true)
+			_crosshair.draw_arc(c, r, 0.0, TAU, 96, Color(0.02, 0.02, 0.02, 0.85), 10.0, true)
+			var rc := Color(0.02, 0.02, 0.02, 0.95)
+			_crosshair.draw_line(c - Vector2(r, 0), c - Vector2(18, 0), rc, 2.0)
+			_crosshair.draw_line(c + Vector2(18, 0), c + Vector2(r, 0), rc, 2.0)
+			_crosshair.draw_line(c - Vector2(0, r), c - Vector2(0, 18), rc, 2.0)
+			_crosshair.draw_line(c + Vector2(0, 18), c + Vector2(0, r), rc, 2.0)
+			_crosshair.draw_line(c - Vector2(18, 0), c + Vector2(18, 0), Color(0.9, 0.1, 0.08, 0.9), 1.0)
+			_crosshair.draw_line(c - Vector2(0, 18), c + Vector2(0, 18), Color(0.9, 0.1, 0.08, 0.9), 1.0)
+			for i in range(1, 6):
+				var d := float(i) * r * 0.12
+				_crosshair.draw_circle(c + Vector2(d, 0), 2.0, rc)
+				_crosshair.draw_circle(c - Vector2(d, 0), 2.0, rc)
+				_crosshair.draw_circle(c + Vector2(0, d), 2.0, rc)
+			return
 		_crosshair.draw_circle(c, 1.8, col)
 		for d: Dictionary in _dmg_dirs:
 			var a := 1.0 - float(d["t"]) / 1.3

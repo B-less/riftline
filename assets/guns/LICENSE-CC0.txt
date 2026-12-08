@@ -1,0 +1,4 @@
+Gun models: "CC0 Flat Guns West" and "CC0 Flat Guns East" (OpenGameArt.org), CC0 1.0 Universal.
+https://opengameart.org/content/cc0-flat-guns-west
+https://opengameart.org/content/cc0-flat-guns-east
+Obtained via the CC0 FPS asset kit: https://github.com/petroulacl/fps-asset-kit

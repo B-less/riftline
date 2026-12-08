@@ -15,6 +15,7 @@ var dead: bool = false
 
 var soldier: Node3D  # Soldier
 var outfit: String = "Urban"
+var gun: String = "ar"
 var _target_pos := Vector3.ZERO
 var _target_yaw: float = 0.0
 var _pitch: float = 0.0
@@ -58,7 +59,7 @@ func _ready() -> void:
 	set_meta("hit_target", self)
 	soldier = Soldier.new()
 	add_child(soldier)
-	soldier.setup(world, outfit, color_for(peer_id))
+	soldier.setup(world, outfit, color_for(peer_id), gun)
 	_tag = Label3D.new()
 	_tag.text = display_name
 	_tag.position = Vector3(0, 2.05, 0)
@@ -191,5 +192,5 @@ func set_outfit(o: String) -> void:
 	soldier.queue_free()
 	soldier = Soldier.new()
 	add_child(soldier)
-	soldier.setup(world, outfit, color_for(peer_id))
+	soldier.setup(world, outfit, color_for(peer_id), gun)
 	soldier.muzzle.add_child(_flash.duplicate())

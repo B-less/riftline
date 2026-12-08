@@ -367,3 +367,55 @@ static func throw_clip(lh_rest: Vector3) -> Dictionary:
 			k(0.52, release, Vector3(30, -10, 20), "in"), k(0.66, follow, Vector3(40, 0, 0), "out"), k(0.9, Z, Z),
 		],
 	}, [[0.04, "pin"], [0.12, "grenade_show"], [0.5, "throw_release"], [0.48, "swish"]])
+
+
+# ==============================================================================
+# ACTION CYCLING (pump shotgun, bolt-action sniper) and shell loading
+# ==============================================================================
+
+## Pump: the support hand rides the pump back and forward.
+static func pump_clip(p: Dictionary) -> Dictionary:
+	var pull: Vector3 = p["bolt_pull"]
+	return clip("pump", 0.42, {
+		"bolt": [k(0.0), k(0.08), k(0.18, pull, Z, "out"), k(0.32, Z, Z, "in"), k(0.42)],
+		"lh": [k(0.0), k(0.08), k(0.18, pull, Vector3(-4, 0, 0), "out"), k(0.32, Z, Z, "in"), k(0.42)],
+		"root": [k(0.0), k(0.1, Vector3(0.0, -0.006, 0.01), Vector3(-3, 2, 4)), k(0.2, Vector3(0.0, -0.01, 0.02), Vector3(-5, 3, 6)), k(0.42)],
+	}, [[0.14, "bolt_back"], [0.3, "bolt_fwd"]])
+
+
+## Bolt action: firing hand leaves the grip, lifts and pulls the bolt, pushes it home.
+static func bolt_clip(p: Dictionary) -> Dictionary:
+	var rb: Vector3 = p.get("rh_to_bolt", Vector3(0.03, 0.06, -0.04))
+	var pull: Vector3 = p["bolt_pull"] * 1.4
+	return clip("bolt", 0.75, {
+		"rh": [k(0.0), k(0.14, rb, Vector3(0, 0, 30), "out"), k(0.24, rb + Vector3(0, 0.01, 0), Vector3(0, 0, 60)),
+			k(0.36, rb + pull, Vector3(0, 0, 60), "out"), k(0.48, rb, Vector3(0, 0, 60), "in"), k(0.56, rb, Vector3(0, 0, 20)), k(0.75, Z, Z, "out")],
+		"bolt": [k(0.0), k(0.24), k(0.36, pull, Z, "out"), k(0.48, Z, Z, "in"), k(0.75)],
+		"root": [k(0.0), k(0.14, Vector3(-0.01, 0.0, 0.01), Vector3(3, 8, 14)), k(0.56, Vector3(-0.01, 0.0, 0.01), Vector3(3, 8, 14)), k(0.75)],
+	}, [[0.3, "bolt_back"], [0.46, "bolt_fwd"]])
+
+
+## Shotgun reload: shells pushed one by one into the loading port, then a pump.
+static func shells_clip(p: Dictionary, length: float, inserts: int) -> Dictionary:
+	var port: Vector3 = p["lh_to_mag"] + Vector3(0, 0.03, -0.02)
+	var tracks := {
+		"root": [k(0.0), k(0.25, Vector3(0.01, -0.02, 0.01), Vector3(8, -6, -32), "out")],
+		"lh": [k(0.0), k(0.25, port + Vector3(-0.04, -0.08, 0.04), Vector3(-20, 0, 30), "out")],
+	}
+	var events: Array = [[0.05, "cloth"]]
+	var t := 0.3
+	var step := (length - 0.85) / float(max(inserts, 1))
+	for i in inserts:
+		tracks["lh"].append_array([
+			k(t, port + Vector3(-0.04, -0.08, 0.04), Vector3(-20, 0, 30)),
+			k(t + step * 0.45, port, Vector3(0, 0, 0), "out"),
+			k(t + step * 0.6, port + Vector3(0, 0.01, -0.01), Vector3(0, 0, 0)),
+		])
+		events.append([t + step * 0.5, "shell_in"])
+		t += step
+	tracks["root"].append_array([k(t, Vector3(0.01, -0.02, 0.01), Vector3(8, -6, -32)), k(t + 0.3, Z, Z)])
+	tracks["lh"].append_array([k(t + 0.1, Z, Z), k(t + 0.3, Z, Z)])
+	tracks["bolt"] = [k(0.0), k(t + 0.3), k(t + 0.42, p["bolt_pull"], Z, "out"), k(t + 0.55, Z, Z, "in"), k(length)]
+	tracks["lh"].append_array([k(t + 0.42, p["bolt_pull"]), k(t + 0.55, Z, Z, "in")])
+	events.append_array([[t + 0.05, "ammo_refill"], [t + 0.38, "bolt_back"], [t + 0.52, "bolt_fwd"]])
+	return clip("reload_shells", length, tracks, events)

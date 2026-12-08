@@ -52,7 +52,11 @@ var _gear: Array[Node3D] = []
 static var _loops_set: bool = false
 
 
-func setup(world: Node, outfit_name: String, team_color: Color) -> void:
+var gun_id: String = "ar"
+
+
+func setup(world: Node, outfit_name: String, team_color: Color, p_gun: String = "ar") -> void:
+	gun_id = p_gun
 	_world = world
 	outfit = outfit_name if OUTFITS.has(outfit_name) else "Woodland"
 	model = MODEL.instantiate()
@@ -228,52 +232,94 @@ static func _merge_children(node: Node3D) -> void:
 
 
 var aim_pitch: float = 0.0
-var _hand_r: int = -1
-var _hand_l: int = -1
+var _gun_glb: Node3D
+var _butt := Vector3.ZERO          # stock butt in gun space (goes into the shoulder pocket)
+var _ik_r: SkeletonIK3D
+var _ik_l: SkeletonIK3D
+var _shoulder_r: int = -1
+
+const Catalog := preload("res://game/weapons/gun_catalog.gd")
+
+
+func _gun_bone(sk: Skeleton3D, to_root: Transform3D, n: String, fb: Vector3) -> Vector3:
+	var i := sk.find_bone(n)
+	return fb if i < 0 else to_root * sk.get_bone_global_rest(i).origin
 
 
 func _build_gun() -> void:
-	_hand_r = skeleton.find_bone("hand_r")
-	_hand_l = skeleton.find_bone("hand_l")
+	_shoulder_r = skeleton.find_bone("upperarm_r")
 	gun_root = Node3D.new()
 	gun_root.name = "Gun"
 	add_child(gun_root)
-	var metal := _gear_mat(Color(0.09, 0.09, 0.1), 0.7, 0.4)
-	var tan := _gear_mat(Color(0.5, 0.42, 0.3), 0.0, 0.7)
-	var b := BoxMesh.new()
-	b.size = Vector3(0.05, 0.07, 0.42)
-	_mesh(gun_root, b, Vector3(0, 0.0, -0.12), Vector3.ZERO, metal)
-	var stock := BoxMesh.new()
-	stock.size = Vector3(0.04, 0.09, 0.2)
-	_mesh(gun_root, stock, Vector3(0, -0.01, 0.17), Vector3.ZERO, tan)
-	var barrel := CylinderMesh.new()
-	barrel.top_radius = 0.012
-	barrel.bottom_radius = 0.012
-	barrel.height = 0.22
-	_mesh(gun_root, barrel, Vector3(0, 0.01, -0.43), Vector3(90, 0, 0), metal)
-	var mag := BoxMesh.new()
-	mag.size = Vector3(0.03, 0.13, 0.06)
-	_mesh(gun_root, mag, Vector3(0, -0.09, -0.08), Vector3(12, 0, 0), metal)
-	var sight := BoxMesh.new()
-	sight.size = Vector3(0.035, 0.04, 0.06)
-	_mesh(gun_root, sight, Vector3(0, 0.055, -0.06), Vector3.ZERO, metal)
+	var model_name: String = (Catalog.GUNS.get(gun_id, Catalog.GUNS["ar"]) as Dictionary)["model"]
+	_gun_glb = load("res://assets/guns/%s.glb" % model_name).instantiate()
+	gun_root.add_child(_gun_glb)
+	var gsk: Skeleton3D = _gun_glb.find_children("*", "Skeleton3D", true, false)[0]
+	var gmi: MeshInstance3D = _gun_glb.find_children("*", "MeshInstance3D", true, false)[0]
+	var to_root := Transform3D.IDENTITY
+	var n: Node = gsk
+	while n != _gun_glb:
+		to_root = (n as Node3D).transform * to_root
+		n = n.get_parent()
+	var mt := Transform3D.IDENTITY
+	n = gmi
+	while n != _gun_glb:
+		mt = (n as Node3D).transform * mt
+		n = n.get_parent()
+	var aabb := mt * gmi.get_aabb()
+	gmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	var trig := _gun_bone(gsk, to_root, "Trigger", Vector3(0, -0.02, 0.06))
+	var muzzle_p := _gun_bone(gsk, to_root, "Attach_Muzzle", Vector3(0, trig.y + 0.04, aabb.position.z))
+	if gsk.find_bone("Attach_Muzzle") < 0:
+		muzzle_p = Vector3(0, trig.y + 0.04, aabb.position.z)
+	# Stock butt: rear end of the model, at about the height of the bore.
+	_butt = Vector3(0, lerpf(trig.y, muzzle_p.y, 0.6), aabb.end.z - 0.01)
 	muzzle = Marker3D.new()
-	muzzle.position = Vector3(0, 0.01, -0.55)
-	_merge_children(gun_root)
+	muzzle.position = muzzle_p + Vector3(0, 0, -0.02)
 	gun_root.add_child(muzzle)
+	# IK targets: firing hand on the pistol grip, support hand well forward on the handguard.
+	var grip := Marker3D.new()
+	grip.name = "GripTarget"
+	grip.position = trig + Vector3(0.0, -0.05, 0.05)
+	gun_root.add_child(grip)
+	var guard := Marker3D.new()
+	guard.name = "GuardTarget"
+	var pump_i := gsk.find_bone("Pump")
+	if pump_i >= 0:
+		guard.position = (to_root * gsk.get_bone_global_rest(pump_i).origin) + Vector3(0, -0.035, 0)
+	else:
+		guard.position = Vector3(0, muzzle_p.y - 0.04, lerpf(trig.z, muzzle_p.z, 0.6))
+	gun_root.add_child(guard)
+	_ik_r = _make_ik("upperarm_r", "hand_r", grip, Vector3(-0.45, 0.1, 0.95))
+	_ik_l = _make_ik("upperarm_l", "hand_l", guard, Vector3(0.45, 0.3, 0.9))
 
 
-## Keeps the rifle between the hands, pointing where the body faces (+ aim pitch).
+func _make_ik(root_bone: String, tip_bone: String, target: Node3D, magnet: Vector3) -> SkeletonIK3D:
+	var ik := SkeletonIK3D.new()
+	ik.root_bone = root_bone
+	ik.tip_bone = tip_bone
+	ik.override_tip_basis = false
+	ik.use_magnet = true
+	ik.magnet = magnet
+	ik.max_iterations = 8
+	skeleton.add_child(ik)
+	ik.target_node = ik.get_path_to(target)
+	ik.start()
+	return ik
+
+
+## Rifle shouldered: butt in the right shoulder pocket, barrel along the aim line.
 func _process(_delta: float) -> void:
 	if gun_root == null or ragdolled or not gun_root.visible:
 		return
 	var sk := skeleton.global_transform
-	var hr := sk * skeleton.get_bone_global_pose(_hand_r).origin
-	var hl := sk * skeleton.get_bone_global_pose(_hand_l).origin
-	var fwd := -global_basis.z
-	fwd = fwd.rotated(global_basis.x, deg_to_rad(aim_pitch))
-	var grip := hr.lerp(hl, 0.35)
-	gun_root.global_transform = Transform3D(Basis.looking_at(fwd, Vector3.UP), grip + fwd * 0.05 + Vector3.UP * 0.02)
+	var shoulder := sk * skeleton.get_bone_global_pose(_shoulder_r).origin
+	var fwd := (-global_basis.z).rotated(global_basis.x, deg_to_rad(aim_pitch))
+	var right := global_basis.x
+	# The pocket sits just inside the shoulder joint, slightly forward and down.
+	var pocket := shoulder - right * 0.05 + fwd * 0.04 - Vector3.UP * 0.03
+	var b := Basis.looking_at(fwd, Vector3.UP)
+	gun_root.global_transform = Transform3D(b, pocket - b * _butt)
 
 
 # ------------------------------------------------------------------------------
@@ -414,6 +460,7 @@ func play_emote(emote_name: String) -> float:
 	var a := P + String(EMOTES[emote_name])
 	_emote_anim.animation = a
 	gun_root.visible = false
+	_set_ik(false)
 	tree.set("parameters/emote/request", AnimationNodeOneShot.ONE_SHOT_REQUEST_FIRE)
 	var length := anim.get_animation(a).length
 	if anim.get_animation(a).loop_mode != Animation.LOOP_NONE:
@@ -421,6 +468,7 @@ func play_emote(emote_name: String) -> float:
 	get_tree().create_timer(length).timeout.connect(func() -> void:
 		if is_instance_valid(gun_root):
 			gun_root.visible = true
+			_set_ik(true)
 	)
 	return length
 
@@ -429,6 +477,17 @@ func stop_emote() -> void:
 	if tree != null:
 		tree.set("parameters/emote/request", AnimationNodeOneShot.ONE_SHOT_REQUEST_FADE_OUT)
 	gun_root.visible = true
+	_set_ik(true)
+
+
+func _set_ik(on: bool) -> void:
+	for ik in [_ik_r, _ik_l]:
+		if ik == null:
+			continue
+		if on:
+			(ik as SkeletonIK3D).start()
+		else:
+			(ik as SkeletonIK3D).stop()
 
 
 func is_emoting() -> bool:
@@ -510,6 +569,7 @@ func ragdoll(impulse: Vector3, head: bool = false) -> void:
 	if ragdolled:
 		return
 	ragdolled = true
+	_set_ik(false)
 	if tree != null:
 		tree.active = false
 	if _sim == null:
@@ -531,3 +591,4 @@ func reset_pose() -> void:
 	if tree != null:
 		tree.active = true
 	gun_root.visible = true
+	_set_ik(true)

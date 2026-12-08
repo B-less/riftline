@@ -6,9 +6,11 @@ signal practice_requested(difficulty: int, bots: int)
 signal host_requested
 signal join_requested(ip: String)
 signal loadout_changed(outfit: String, camo: String)
+signal primary_changed(gun: String)
 
 const Soldier := preload("res://game/actors/soldier.gd")
 const Models := preload("res://game/weapons/weapon_models.gd")
+const Catalog := preload("res://game/weapons/gun_catalog.gd")
 
 const PROFILE := "user://profile.cfg"
 
@@ -24,6 +26,7 @@ var _orbit_t: float = 0.0
 var world: Node
 var outfit: String = "Woodland"
 var camo: String = "Factory"
+var primary: String = "ar"
 var _loadout: PanelContainer
 var _preview_root: Node3D
 var _preview_soldier: Node3D
@@ -181,6 +184,7 @@ func _load_name() -> String:
 	if cfg.load(PROFILE) == OK:
 		outfit = String(cfg.get_value("profile", "outfit", "Woodland"))
 		camo = String(cfg.get_value("profile", "camo", "Factory"))
+		primary = String(cfg.get_value("profile", "primary", "ar"))
 		return String(cfg.get_value("profile", "name", ""))
 	return ""
 
@@ -190,6 +194,7 @@ func _save_name() -> void:
 	cfg.set_value("profile", "name", _name_edit.text.strip_edges())
 	cfg.set_value("profile", "outfit", outfit)
 	cfg.set_value("profile", "camo", camo)
+	cfg.set_value("profile", "primary", primary)
 	cfg.save(PROFILE)
 
 
@@ -288,6 +293,19 @@ func _build_loadout() -> void:
 	t.add_theme_font_size_override("font_size", 24)
 	t.add_theme_color_override("font_color", Color(1.0, 0.78, 0.35))
 	right.add_child(t)
+	right.add_child(_label("PRIMARY WEAPON"))
+	var pg := GridContainer.new()
+	pg.columns = 2
+	right.add_child(pg)
+	var class_col := {"rifle": Color(0.25, 0.32, 0.45), "smg": Color(0.3, 0.42, 0.3), "shotgun": Color(0.45, 0.3, 0.22),
+		"sniper": Color(0.4, 0.25, 0.4), "dmr": Color(0.35, 0.33, 0.22)}
+	for gid: String in Catalog.PRIMARIES:
+		var gdef: Dictionary = Catalog.GUNS[gid]
+		pg.add_child(_swatch_button(String(gdef["name"]), class_col.get(gdef["class"], Color(0.3, 0.3, 0.3)), func() -> void:
+			primary = gid
+			_save_name()
+			primary_changed.emit(primary)
+		))
 	right.add_child(_label("OUTFIT"))
 	var og := GridContainer.new()
 	og.columns = 2

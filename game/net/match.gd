@@ -36,6 +36,7 @@ var discovery: Node
 
 var local_name: String = "Player"
 var local_outfit: String = "Woodland"
+var local_gun: String = "ar"
 var local_body: Node3D          # your own soldier, shown during emotes
 var _emote_cam: Camera3D
 var _emote_t: float = -1.0
@@ -99,7 +100,7 @@ func _ensure_body() -> void:
 		local_body.queue_free()
 	local_body = Soldier.new()
 	player.add_child(local_body)
-	local_body.setup(world, local_outfit, Color(1.0, 0.65, 0.25))
+	local_body.setup(world, local_outfit, Color(1.0, 0.65, 0.25), local_gun)
 	local_body.visible = false
 	if _emote_cam == null:
 		_emote_cam = Camera3D.new()
@@ -231,7 +232,7 @@ func host_game() -> String:
 	multiplayer.multiplayer_peer = peer
 	mode = Mode.HOST
 	_match_over = false
-	roster = {1: {"name": local_name, "kills": 0, "deaths": 0, "outfit": local_outfit}}
+	roster = {1: {"name": local_name, "kills": 0, "deaths": 0, "outfit": local_outfit, "gun": local_gun}}
 	_hp = {1: 100}
 	_alive_srv = {1: true}
 	var ips := Discovery.local_ips()
@@ -371,7 +372,7 @@ func _on_local_hurt(from_pos: Vector3) -> void:
 
 func on_bot_killed(bot: Node, head: bool) -> void:
 	kills += 1
-	_add_feed("YOU", String(bot.get("bot_name")), WEAPON_NAMES[weapons.get("cur")], head)
+	_add_feed("YOU", String(bot.get("bot_name")), String(weapons.call("short_name")), head)
 
 
 func _add_feed(killer: String, victim: String, weapon: String, head: bool) -> void:
@@ -451,7 +452,7 @@ func _on_grenade_exploded(pos: Vector3, owner_id: int, is_local: bool, grenade_i
 		var self_dmg: int = dmg_at.call(player.global_position + Vector3.UP * 1.0, [player.get_rid()])
 		if self_dmg > 0:
 			if is_networked():
-				report_hit(my_id(), self_dmg, false, GRENADE_ID)
+				report_hit(my_id(), self_dmg, false, "FRAG")
 			else:
 				damage_local(self_dmg, pos, "YOUR GRENADE", "FRAG", false)
 	# Bots (practice)
@@ -467,7 +468,7 @@ func _on_grenade_exploded(pos: Vector3, owner_id: int, is_local: bool, grenade_i
 			continue
 		var ad: int = dmg_at.call(av.global_position + Vector3.UP * 1.0, [av.get_rid()])
 		if ad > 0:
-			report_hit(id, ad, false, GRENADE_ID)
+			report_hit(id, ad, false, "FRAG")
 	# Range targets and training bots
 	var sq := PhysicsShapeQueryParameters3D.new()
 	var sphere := SphereShape3D.new()
@@ -532,6 +533,7 @@ func _get_avatar(id: int) -> Node3D:
 	av.sfx = sfx
 	av.display_name = String(roster.get(id, {}).get("name", "Player"))
 	av.outfit = String(roster.get(id, {}).get("outfit", "Urban"))
+	av.gun = String(roster.get(id, {}).get("gun", "ar"))
 	add_child(av)
 	_avatars[id] = av
 	return av
@@ -565,7 +567,7 @@ func _net_grenade_exploded(id: int, pos: Vector3) -> void:
 
 func _on_connected() -> void:
 	hud_event.emit("status", {"text": "Connected"})
-	_net_hello.rpc_id(1, local_name, local_outfit)
+	_net_hello.rpc_id(1, local_name, local_outfit, local_gun)
 
 
 func _on_connection_failed() -> void:
@@ -597,14 +599,14 @@ func _on_peer_disconnected(id: int) -> void:
 
 
 @rpc("any_peer", "call_remote", "reliable")
-func _net_hello(player_name: String, outfit_name: String = "Urban") -> void:
+func _net_hello(player_name: String, outfit_name: String = "Urban", gun: String = "ar") -> void:
 	if mode != Mode.HOST:
 		return
 	var id := multiplayer.get_remote_sender_id()
 	var clean := player_name.strip_edges().left(16)
 	if clean == "":
 		clean = "Player%d" % (id % 1000)
-	roster[id] = {"name": clean, "kills": 0, "deaths": 0, "outfit": outfit_name}
+	roster[id] = {"name": clean, "kills": 0, "deaths": 0, "outfit": outfit_name, "gun": gun}
 	_hp[id] = 100
 	_alive_srv[id] = true
 	_net_roster.rpc(roster)
@@ -612,7 +614,7 @@ func _net_hello(player_name: String, outfit_name: String = "Urban") -> void:
 	# Tell the newcomer about everyone's current life state, then spawn them.
 	for pid: int in _alive_srv.keys():
 		if pid != id and not bool(_alive_srv[pid]):
-			_net_died.rpc_id(id, pid, 0, 0, false, Vector3.ZERO)
+			_net_died.rpc_id(id, pid, 0, "", false, Vector3.ZERO)
 	_net_respawned.rpc(id, _pick_spawn(_all_positions_except(id)))
 
 
@@ -636,10 +638,10 @@ func _net_notice(text: String) -> void:
 # ==============================================================================
 
 ## Called when this device's bullet / grenade hits a networked player.
-func report_hit(victim: int, dmg: int, head: bool, weapon_idx: int = -1) -> void:
+func report_hit(victim: int, dmg: int, head: bool, weapon: String = "") -> void:
 	if not is_networked():
 		return
-	var w := weapon_idx if weapon_idx >= 0 else int(weapons.get("cur"))
+	var w := weapon if weapon != "" else String(weapons.call("short_name"))
 	if mode == Mode.HOST:
 		_server_apply_hit(1, victim, dmg, head, w)
 	else:
@@ -647,10 +649,10 @@ func report_hit(victim: int, dmg: int, head: bool, weapon_idx: int = -1) -> void
 
 
 @rpc("any_peer", "call_remote", "reliable")
-func _net_report_hit(victim: int, dmg: int, head: bool, weapon_idx: int) -> void:
+func _net_report_hit(victim: int, dmg: int, head: bool, weapon: String) -> void:
 	if mode != Mode.HOST:
 		return
-	_server_apply_hit(multiplayer.get_remote_sender_id(), victim, dmg, head, weapon_idx)
+	_server_apply_hit(multiplayer.get_remote_sender_id(), victim, dmg, head, weapon)
 
 
 func _position_of(id: int) -> Vector3:
@@ -669,7 +671,7 @@ func _all_positions_except(id: int) -> Array:
 	return out
 
 
-func _server_apply_hit(attacker: int, victim: int, dmg: int, head: bool, weapon_idx: int) -> void:
+func _server_apply_hit(attacker: int, victim: int, dmg: int, head: bool, weapon: String) -> void:
 	if _match_over or not _hp.has(victim) or not bool(_alive_srv.get(victim, false)):
 		return
 	if attacker != victim and not bool(_alive_srv.get(attacker, false)):
@@ -688,8 +690,8 @@ func _server_apply_hit(attacker: int, victim: int, dmg: int, head: bool, weapon_
 			roster[attacker]["kills"] = int(roster[attacker]["kills"]) + 1
 		var dir := (_position_of(victim) - _position_of(attacker))
 		dir.y = 0.0
-		var impulse := dir.normalized() * (9.0 if weapon_idx == GRENADE_ID else 5.0) + Vector3(0, 2.5, 0)
-		_net_died.rpc(victim, attacker, weapon_idx, head, impulse)
+		var impulse := dir.normalized() * (9.0 if weapon == "FRAG" else 5.0) + Vector3(0, 2.5, 0)
+		_net_died.rpc(victim, attacker, weapon, head, impulse)
 		_net_roster.rpc(roster)
 		if attacker != victim and roster.has(attacker) and int(roster[attacker]["kills"]) >= KILL_LIMIT:
 			_match_over = true
@@ -710,10 +712,10 @@ func _net_health(peer: int, hp: int, from_pos: Vector3) -> void:
 
 
 @rpc("authority", "call_local", "reliable")
-func _net_died(victim: int, killer: int, weapon_idx: int, head: bool, impulse: Vector3) -> void:
+func _net_died(victim: int, killer: int, weapon: String, head: bool, impulse: Vector3) -> void:
 	var kname := "YOU" if killer == my_id() else String(roster.get(killer, {}).get("name", "?"))
 	var vname := "YOU" if victim == my_id() else String(roster.get(victim, {}).get("name", "?"))
-	var wname: String = WEAPON_NAMES[clampi(weapon_idx, 0, WEAPON_NAMES.size() - 1)]
+	var wname: String = weapon
 	if impulse != Vector3.ZERO or killer != 0:
 		_add_feed(kname if killer != victim else vname, vname if killer != victim else "(self)", wname, head)
 	if victim == my_id():

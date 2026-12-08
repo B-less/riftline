@@ -10,6 +10,11 @@ extends Node3D
 
 const Models := preload("res://game/weapons/weapon_models.gd")
 const Clips := preload("res://game/weapons/clips.gd")
+const Catalog := preload("res://game/weapons/gun_catalog.gd")
+const GunModel := preload("res://game/weapons/gun_model.gd")
+
+## Primary, secondary, melee.
+var loadout: Array[String] = ["ar", "pistol", "knife"]
 
 signal hit_confirmed(killed: bool, headshot: bool)
 signal ammo_changed
@@ -102,6 +107,7 @@ const ELBOW_R := Vector3(0.2, -0.36, 0.08)
 const ELBOW_L := Vector3(-0.25, -0.42, -0.02)
 
 var weapons: Array[Dictionary] = []
+var showcase_hidden: bool = false
 var cur: int = 0
 var pivot: Node3D
 var _arm_r: Node3D
@@ -177,23 +183,7 @@ func setup(p_player: Node3D, p_camera: Camera3D, p_world: Node, p_fx: Node, p_sf
 	add_child(pivot)
 	models = Models.new(world)
 	models.apply_camo(camo)
-	var builders: Array[Callable] = [models.build_rifle, models.build_smg, models.build_pistol, models.build_knife]
-	for i in WEAPON_DEFS.size():
-		var def: Dictionary = WEAPON_DEFS[i]
-		var model: Dictionary = builders[i].call()
-		var root: Node3D = model["root"]
-		root.visible = false
-		pivot.add_child(root)
-		var clips: Dictionary = Clips.knife_set() if bool(def["melee"]) else Clips.gun_set(def["profile"])
-		var w := {
-			"def": def, "model": model, "clips": clips,
-			"ammo": int(def["mag"]), "reserve": int(def["reserve"]), "drawn": false,
-		}
-		_add_muzzle_flash(w)
-		var lh: Node3D = model["parts"]["lh"]
-		var lh_rest: Transform3D = lh.get_meta("rest")
-		clips["throw"] = Clips.throw_clip(lh_rest.origin)
-		weapons.append(w)
+	_build_weapons()
 	_arm_r = models.build_forearm()
 	_arm_l = models.build_forearm()
 	for arm in [_arm_r, _arm_l]:
@@ -216,6 +206,71 @@ func setup(p_player: Node3D, p_camera: Camera3D, p_world: Node, p_fx: Node, p_sf
 	player.connect("jumped", _on_jumped)
 	player.connect("mantle_started", _on_mantle)
 	_select(0, true)
+
+
+func _make_weapon(id: String) -> Dictionary:
+	var def: Dictionary
+	var model: Dictionary
+	var clips: Dictionary
+	if id == "knife":
+		def = (WEAPON_DEFS[3] as Dictionary).duplicate(true)
+		model = models.build_knife()
+		clips = Clips.knife_set()
+	else:
+		def = (Catalog.GUNS[id] as Dictionary).duplicate(true)
+		def["id"] = id
+		def["melee"] = false
+		def["auto"] = def["action"] == "auto"
+		var pose: Dictionary = Catalog.POSES[def["class"]]
+		for key: String in pose.keys():
+			def[key] = pose[key]
+		def["hip_rot"] = Vector3(0, 1, 0)
+		model = GunModel.new(models).build(id, def)
+		def["profile"] = model["profile"]
+		def["ads_pos"] = model["ads_pos"]
+		clips = Clips.gun_set(def["profile"])
+		if def["action"] == "pump":
+			clips["cycle"] = Clips.pump_clip(def["profile"])
+			clips["reload_tac"] = Clips.shells_clip(def["profile"], float(def["tac_time"]), 3)
+			clips["reload_empty"] = Clips.shells_clip(def["profile"], float(def["empty_time"]), 4)
+		elif def["action"] == "bolt":
+			clips["cycle"] = Clips.bolt_clip(def["profile"])
+	var root: Node3D = model["root"]
+	root.visible = false
+	pivot.add_child(root)
+	var w := {
+		"def": def, "model": model, "clips": clips,
+		"ammo": int(def["mag"]), "reserve": int(def["reserve"]), "drawn": false,
+	}
+	_add_muzzle_flash(w)
+	var lh: Node3D = model["parts"]["lh"]
+	var lh_rest: Transform3D = lh.get_meta("rest")
+	clips["throw"] = Clips.throw_clip(lh_rest.origin)
+	return w
+
+
+func _build_weapons() -> void:
+	for w in weapons:
+		(w["model"]["root"] as Node3D).queue_free()
+	weapons.clear()
+	for id in loadout:
+		weapons.append(_make_weapon(id))
+
+
+## Swap the primary weapon (from the Loadout screen).
+func set_primary(id: String) -> void:
+	if not Catalog.GUNS.has(id) or loadout[0] == id:
+		return
+	loadout[0] = id
+	if pivot == null:
+		return
+	_cancel_action()
+	_build_weapons()
+	_select(0, true)
+
+
+func is_scoped() -> bool:
+	return not is_melee() and String(current()["def"].get("optic", "")) == "scope" and ads_w > 0.85
 
 
 # ==============================================================================
@@ -355,6 +410,11 @@ func weapon_name() -> String:
 	return String(current()["def"]["name"])
 
 
+## Short weapon name for the kill feed, e.g. "AR-4".
+func short_name() -> String:
+	return weapon_name().split(" ")[0]
+
+
 func ammo_text() -> String:
 	if is_melee():
 		return "—"
@@ -478,6 +538,8 @@ func _on_event(ev: String) -> void:
 			w["ammo"] = int(w["ammo"]) + take
 			w["reserve"] = int(w["reserve"]) - take
 			ammo_changed.emit()
+		"shell_in":
+			_play_sound("mag_in", -6.0)
 		"slide_release":
 			slide_locked = false
 			_play_sound("bolt_fwd", -2.0)
@@ -617,6 +679,13 @@ func _update_weights(delta: float) -> void:
 
 	# Firing blocks sprinting (sprint-to-fire).
 	player.set("sprint_blocked", trigger_held and not melee)
+	var scoped := is_scoped()
+	pivot.visible = not scoped and not showcase_hidden
+	_arm_r.visible = pivot.visible
+	_arm_l.visible = pivot.visible and (not melee or action_kind == "throw")
+	var fov_target := float(current()["def"].get("scope_fov", 0.0)) if scoped else 0.0
+	player.camera_feel.fov_override = fov_target
+	player.set("scope_sens_mult", (fov_target / 78.0) if scoped else 1.0)
 
 
 func _update_fire(delta: float) -> void:
@@ -658,29 +727,41 @@ func _fire(w: Dictionary) -> void:
 	_since_shot = 0.0
 	_bolt_kick_t = 0.0
 	_flash_t = 0.0
-	if def["id"] == "pistol" and int(w["ammo"]) == 0:
+	if def.get("class", "") == "pistol" and int(w["ammo"]) == 0:
 		slide_locked = true
 	ammo_changed.emit()
 	_play_sound(String(def["sound"]), 0.0)
 
-	# Hitscan with spread
+	# Hitscan with spread (shotguns fire several pellets)
 	var speed: float = Vector2(player.velocity.x, player.velocity.z).length()
 	var spread: float = lerpf(float(def["spread_hip"]), float(def["spread_ads"]), ads_w)
 	spread += speed * 0.12 * (1.0 - ads_w * 0.7) + air_w * 2.5
-	var dir := -camera.global_basis.z
-	var ang := deg_to_rad(spread) * sqrt(_rng.randf())
-	var rot_axis := camera.global_basis.x.rotated(dir, _rng.randf() * TAU)
-	dir = dir.rotated(rot_axis, ang)
 	var from := camera.global_position
 	var range_m: float = def["range"]
-	var to := from + dir * range_m
-	var q: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(from, to, 1, [player.get_rid()])
-	var hit: Dictionary = player.get_world_3d().direct_space_state.intersect_ray(q)
-	var end_point := to
-	if not hit.is_empty():
-		end_point = hit["position"]
-		_apply_hit(hit, int(def["damage"]), float(def["head_mult"]))
+	var end_point := from - camera.global_basis.z * range_m
+	var pellets := int(def.get("pellets", 1))
+	for pi in pellets:
+		var dir := -camera.global_basis.z
+		var ang := deg_to_rad(spread) * sqrt(_rng.randf())
+		var rot_axis := camera.global_basis.x.rotated(dir, _rng.randf() * TAU)
+		dir = dir.rotated(rot_axis, ang)
+		var to := from + dir * range_m
+		var q: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(from, to, 1, [player.get_rid()])
+		var hit: Dictionary = player.get_world_3d().direct_space_state.intersect_ray(q)
+		var pellet_end := to
+		if not hit.is_empty():
+			pellet_end = hit["position"]
+			# Shotgun pellets lose damage with distance.
+			var dmg := int(def["damage"])
+			if pellets > 1:
+				dmg = int(round(dmg * clampf(1.2 - from.distance_to(pellet_end) / range_m, 0.25, 1.0)))
+			_apply_hit(hit, dmg, float(def["head_mult"]))
+		if pi == 0:
+			end_point = pellet_end
 	fired.emit(from, end_point, cur)
+	# Pump / bolt action: cycle after each shot.
+	if w["clips"].has("cycle") and int(w["ammo"]) > 0:
+		_play(w["clips"]["cycle"], "cycle")
 
 	var markers: Dictionary = w["model"]["markers"]
 	var muzzle: Marker3D = markers["muzzle"]
@@ -860,6 +941,8 @@ func _compose_parts(delta: float) -> void:
 			var node: Node3D = parts[part_name]
 			var rest: Transform3D = node.get_meta("rest")
 			node.transform = Transform3D(basis_off * rest.basis, rest.origin + p)
+	if (w["model"] as Dictionary).has("links"):
+		GunModel.apply_links(w["model"])
 
 
 func _update_arms() -> void:

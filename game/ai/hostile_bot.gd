@@ -70,7 +70,8 @@ func _ready() -> void:
 	soldier = Soldier.new()
 	add_child(soldier)
 	var outfits: Array = Soldier.OUTFITS.keys()
-	soldier.setup(world, outfits[_rng.randi() % outfits.size()], Color(0.9, 0.15, 0.1))
+	var guns := ["ar", "ak", "smg", "vx5", "ks12", "dmr"]
+	soldier.setup(world, outfits[_rng.randi() % outfits.size()], Color(0.9, 0.15, 0.1), guns[_rng.randi() % guns.size()])
 	_build_flash()
 	var tag := Label3D.new()
 	tag.text = bot_name

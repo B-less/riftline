@@ -47,6 +47,15 @@ func has_sound(sound: String) -> bool:
 	return _sounds.has(sound)
 
 
+func _resolve(sound: String) -> String:
+	if _sounds.has(sound):
+		return sound
+	# Real recordings missing? fall back to the synthesised shot.
+	if sound.begins_with("shot_"):
+		return "shot_pistol" if sound == "shot_pistol" else ("shot_smg" if sound == "shot_smg" else "shot_rifle")
+	return sound
+
+
 func _pick(sound: String) -> AudioStream:
 	var v: Variant = _sounds.get(sound)
 	if v is Array:
@@ -56,6 +65,7 @@ func _pick(sound: String) -> AudioStream:
 
 
 func play(sound: String, volume_db: float = 0.0, pitch_var: float = 0.06) -> void:
+	sound = _resolve(sound)
 	if not _sounds.has(sound):
 		return
 	var p := _players_2d[_next_2d]
@@ -67,6 +77,7 @@ func play(sound: String, volume_db: float = 0.0, pitch_var: float = 0.06) -> voi
 
 
 func play_at(sound: String, pos: Vector3, volume_db: float = 0.0, pitch_var: float = 0.08) -> void:
+	sound = _resolve(sound)
 	if not _sounds.has(sound):
 		return
 	var p := _players_3d[_next_3d]
@@ -393,6 +404,14 @@ func _build_library() -> void:
 	call_deferred("_library_ready")
 
 
+func _notification(what: int) -> void:
+	# Never let the node be freed while the synth thread still uses it.
+	if what == NOTIFICATION_PREDELETE or what == NOTIFICATION_EXIT_TREE:
+		if _task_id >= 0:
+			WorkerThreadPool.wait_for_task_completion(_task_id)
+			_task_id = -1
+
+
 func _library_ready() -> void:
 	_sounds = _lib
 	if _task_id >= 0:
@@ -405,7 +424,9 @@ func _load_overrides() -> void:
 	if dir == null:
 		return
 	for f in dir.get_files():
-		if f.ends_with(".ogg"):
-			var stream := load("res://assets/audio/" + f) as AudioStream
+		# Exported games list imported files as "name.ogg.import".
+		var name := f.trim_suffix(".import")
+		if name.ends_with(".ogg"):
+			var stream := load("res://assets/audio/" + name) as AudioStream
 			if stream != null:
-				_lib[f.get_basename()] = stream
+				_lib[name.get_basename()] = stream
