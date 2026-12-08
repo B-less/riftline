@@ -5,6 +5,7 @@ extends CharacterBody3D
 ## with distance and when the player is moving fast or crouched. Ragdolls on death.
 
 const Soldier := preload("res://game/actors/soldier.gd")
+const Catalog := preload("res://game/weapons/gun_catalog.gd")
 
 enum AIState { PATROL, ENGAGE, SEARCH, DEAD }
 
@@ -15,6 +16,12 @@ var fx: Node
 var sfx: Node
 var world: Node
 var spawn_points: Array[Vector3] = []
+var ffa: bool = false           # Free-for-all: also fights the other bots
+var kills: int = 0
+var deaths: int = 0
+var gun_name: String = "RIFLE"
+var _gun_sound: String = "shot_rifle"
+var _target: Node3D             # who we are fighting (player or another bot)
 
 # Difficulty knobs
 var reaction_time: float = 0.45
@@ -71,7 +78,11 @@ func _ready() -> void:
 	add_child(soldier)
 	var outfits: Array = Soldier.OUTFITS.keys()
 	var guns := ["ar", "ak", "smg", "vx5", "ks12", "dmr"]
-	soldier.setup(world, outfits[_rng.randi() % outfits.size()], Color(0.9, 0.15, 0.1), guns[_rng.randi() % guns.size()])
+	var gid: String = guns[_rng.randi() % guns.size()]
+	var gdef: Dictionary = Catalog.GUNS[gid]
+	gun_name = String(gdef["name"]).get_slice(" ", 0)
+	_gun_sound = String(gdef["sound"])
+	soldier.setup(world, outfits[_rng.randi() % outfits.size()], Color(0.9, 0.15, 0.1), gid)
 	_build_flash()
 	var tag := Label3D.new()
 	tag.text = bot_name
@@ -129,6 +140,8 @@ func take_hit(damage: int, head_mult: float, pos: Vector3, normal: Vector3, shap
 	# Getting shot reveals the shooter.
 	if player != null:
 		_last_seen_pos = player.global_position
+		if state != AIState.ENGAGE:
+			_target = player
 		if state == AIState.PATROL:
 			state = AIState.SEARCH
 			_lost_t = 0.0
@@ -140,6 +153,25 @@ func take_hit(damage: int, head_mult: float, pos: Vector3, normal: Vector3, shap
 		if match_node != null:
 			match_node.call("on_bot_killed", self, head)
 	return {"damage": dmg, "headshot": head, "killed": killed, "surface": "flesh"}
+
+
+## Shot by another bot (Free-for-all).
+func take_bot_hit(damage: int, attacker: Node3D, head: bool) -> void:
+	if state == AIState.DEAD:
+		return
+	health -= damage
+	if state != AIState.ENGAGE and is_instance_valid(attacker):
+		_target = attacker
+		_last_seen_pos = attacker.global_position
+		state = AIState.SEARCH
+		_lost_t = 0.0
+	if health <= 0:
+		var dir := (global_position - attacker.global_position).normalized()
+		_die(dir * (6.0 if head else 4.0) + Vector3(0, 1.5, 0), "head" if head else "torso")
+		if match_node != null:
+			match_node.call("on_bot_killed_by_bot", self, attacker, head)
+	else:
+		soldier.hit_react(head)
 
 
 func take_explosion(damage: int, from: Vector3) -> void:
@@ -207,10 +239,48 @@ func _eye() -> Vector3:
 	return global_position + Vector3(0, 1.6, 0)
 
 
-func _can_see_player() -> bool:
-	if not _player_alive():
+func is_dead() -> bool:
+	return state == AIState.DEAD
+
+
+func _alive(t: Node3D) -> bool:
+	if t == null or not is_instance_valid(t):
 		return false
-	var target: Vector3 = player.global_position + Vector3(0, 1.3, 0)
+	if t == player:
+		return _player_alive()
+	return t.has_method("is_dead") and not bool(t.call("is_dead"))
+
+
+## Picks the nearest visible enemy; keeps the current one while it stays visible.
+func _sense_target() -> bool:
+	if not ffa:
+		_target = player
+		return _can_see(player)
+	if _alive(_target) and _can_see(_target):
+		return true
+	var best: Node3D = null
+	var bd := 1e9
+	var cands: Array = [player]
+	if match_node != null:
+		cands.append_array(match_node.get("_bots") as Array)
+	for c in cands:
+		var t := c as Node3D
+		if t == self or not _alive(t):
+			continue
+		var d := global_position.distance_to(t.global_position)
+		if d < bd and _can_see(t):
+			bd = d
+			best = t
+	if best != null:
+		_target = best
+		return true
+	return false
+
+
+func _can_see(t: Node3D) -> bool:
+	if not _alive(t):
+		return false
+	var target: Vector3 = t.global_position + Vector3(0, 1.3, 0)
 	var dist := _eye().distance_to(target)
 	if dist > view_range:
 		return false
@@ -221,13 +291,13 @@ func _can_see_player() -> bool:
 		return false
 	var q := PhysicsRayQueryParameters3D.create(_eye(), target, 1, [get_rid()])
 	var hit := get_world_3d().direct_space_state.intersect_ray(q)
-	return hit.is_empty() or hit.get("collider") == player
+	return hit.is_empty() or hit.get("collider") == t
 
 
 func _pick_patrol_target() -> void:
 	if spawn_points.is_empty():
 		return
-	if player != null and _rng.randf() < 0.55:
+	if player != null and _rng.randf() < (0.3 if ffa else 0.55):
 		# Hunt: head for the player's rough area (they don't know exactly where).
 		var p: Vector3 = player.global_position
 		_patrol_target = p + Vector3(_rng.randf_range(-12, 12), 0, _rng.randf_range(-12, 12))
@@ -248,17 +318,26 @@ func _physics_process(delta: float) -> void:
 	_flash.visible = _flash_t < 0.04
 	if state == AIState.DEAD:
 		_respawn_t -= delta
-		if _respawn_t <= 0.0:
+		if _respawn_t <= 0.0 and not _match_frozen():
 			_respawn()
+		return
+	if _match_frozen():
+		velocity.x = 0.0
+		velocity.z = 0.0
+		move_and_slide()
+		soldier.set_motion(0.0, 0.0, 0.0, 0.0)
 		return
 
 	_sense_t -= delta
 	if _sense_t <= 0.0:
 		_sense_t = 0.15
-		_sees_player = _can_see_player()
+		var had := _target
+		_sees_player = _sense_target()
+		if _target != had:
+			_seen_for = 0.0
 	if _sees_player:
 		_seen_for += delta
-		_last_seen_pos = player.global_position
+		_last_seen_pos = _target.global_position
 		_lost_t = 0.0
 		state = AIState.ENGAGE
 	else:
@@ -297,13 +376,13 @@ func _physics_process(delta: float) -> void:
 			_agent.target_position = _last_seen_pos
 			move_target = _agent.get_next_path_position()
 		AIState.ENGAGE:
-			face = player.global_position
-			var dist := global_position.distance_to(player.global_position)
+			face = _target.global_position
+			var dist := global_position.distance_to(_target.global_position)
 			_strafe_t -= delta
 			if _strafe_t <= 0.0:
 				_strafe_t = _rng.randf_range(0.7, 1.6)
 				_strafe_dir = -_strafe_dir if _rng.randf() < 0.75 else _strafe_dir
-			var to_p: Vector3 = (player.global_position - global_position)
+			var to_p: Vector3 = (_target.global_position - global_position)
 			to_p.y = 0.0
 			to_p = to_p.normalized()
 			var side := Vector3(-to_p.z, 0.0, to_p.x) * _strafe_dir
@@ -334,7 +413,7 @@ func _physics_process(delta: float) -> void:
 	var look_dir := Vector3.ZERO
 	if face != Vector3.ZERO:
 		look_dir = face - global_position
-		var dy: float = (player.global_position.y + 1.2) - (global_position.y + 1.5)
+		var dy: float = (_target.global_position.y + 1.2) - (global_position.y + 1.5)
 		_aim_pitch = lerpf(_aim_pitch, rad_to_deg(atan2(dy, Vector2(look_dir.x, look_dir.z).length())), 0.2)
 	else:
 		look_dir = Vector3(velocity.x, 0, velocity.z)
@@ -373,7 +452,10 @@ func _fire(dist: float) -> void:
 	var muzzle: Marker3D = soldier.muzzle
 	var from := muzzle.global_position
 	if sfx != null:
-		sfx.play_at("shot_rifle", from, -1.0)
+		sfx.play_at(_gun_sound, from, -1.0)
+	if _target != player:
+		_fire_at_bot(from, dist)
+		return
 	var pspeed: float = Vector2(player.velocity.x, player.velocity.z).length()
 	var chance := accuracy * clampf(1.15 - dist / 55.0, 0.15, 1.0)
 	chance *= lerpf(1.0, 0.55, clampf(pspeed / 9.0, 0.0, 1.0))
@@ -382,7 +464,7 @@ func _fire(dist: float) -> void:
 	var target: Vector3 = player.global_position + Vector3(0, 1.2, 0)
 	if _rng.randf() < chance:
 		var dmg := _rng.randi_range(damage_min, damage_max)
-		match_node.call("damage_local", dmg, global_position + Vector3(0, 1.5, 0), bot_name, "RIFLE", false)
+		match_node.call("damage_local", dmg, global_position + Vector3(0, 1.5, 0), bot_name, gun_name, false, self)
 		if fx != null and _rng.randf() < 0.4:
 			fx.tracer(from, target)
 		return
@@ -405,3 +487,40 @@ func _fire(dist: float) -> void:
 	# Near-miss crack when the bullet passes close to the player.
 	if sfx != null and _rng.randf() < 0.4:
 		sfx.play_at("whiz", player.global_position + dir * 0.5, -4.0, 0.2)
+
+
+func _match_frozen() -> bool:
+	return match_node != null and bool(match_node.get("_match_over"))
+
+
+func _fire_at_bot(from: Vector3, dist: float) -> void:
+	var t := _target
+	var tv: Vector3 = (t as CharacterBody3D).velocity if t is CharacterBody3D else Vector3.ZERO
+	var chance := accuracy * clampf(1.15 - dist / 55.0, 0.15, 1.0)
+	chance *= lerpf(1.0, 0.6, clampf(Vector2(tv.x, tv.z).length() / 6.0, 0.0, 1.0))
+	var aim := t.global_position + Vector3(0, 1.2, 0)
+	if _rng.randf() < chance:
+		var head := _rng.randf() < 0.12
+		var dmg := _rng.randi_range(damage_min, damage_max)
+		if head:
+			dmg = int(dmg * 1.8)
+		if fx != null:
+			if _rng.randf() < 0.5:
+				fx.tracer(from, aim)
+		t.call("take_bot_hit", dmg, self, head)
+		return
+	var miss := aim + Vector3(_rng.randf_range(-1.2, 1.2), _rng.randf_range(-0.9, 0.9), _rng.randf_range(-1.2, 1.2))
+	var dir := (miss - from).normalized()
+	var q := PhysicsRayQueryParameters3D.create(from, from + dir * 80.0, 1, [get_rid(), (t as CollisionObject3D).get_rid()])
+	var hit := get_world_3d().direct_space_state.intersect_ray(q)
+	var end := from + dir * 80.0
+	if not hit.is_empty():
+		end = hit["position"]
+		if fx != null:
+			var col: Object = hit.get("collider")
+			var surface := "concrete"
+			if col != null and col.has_meta("surface"):
+				surface = String(col.get_meta("surface"))
+			fx.impact(end, hit["normal"], surface, col)
+	if fx != null and _rng.randf() < 0.5:
+		fx.tracer(from, end)

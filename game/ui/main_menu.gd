@@ -2,7 +2,7 @@ extends CanvasLayer
 ## Title / lobby screen: name, Practice vs bots, Host LAN game, Join LAN game.
 ## The port slowly orbits behind the menu.
 
-signal practice_requested(difficulty: int, bots: int)
+signal practice_requested(difficulty: int, bots: int, ffa: bool)
 signal host_requested
 signal join_requested(ip: String)
 signal loadout_changed(outfit: String, camo: String)
@@ -18,6 +18,7 @@ var discovery: Node
 var menu_cam: Camera3D
 var _name_edit: LineEdit
 var _diff: OptionButton
+var _ffa_btn: Button
 var _bots: OptionButton
 var _ip_edit: LineEdit
 var _rooms_box: VBoxContainer
@@ -87,7 +88,16 @@ func _ready() -> void:
 	lo.pressed.connect(_toggle_loadout)
 	v.add_child(lo)
 
-	v.add_child(_label("PRACTICE"))
+	v.add_child(_label("PLAY VS BOTS"))
+	var mrow := HBoxContainer.new()
+	mrow.add_theme_constant_override("separation", 8)
+	v.add_child(mrow)
+	_ffa_btn = _button("FREE-FOR-ALL", Color(0.95, 0.35, 0.3))
+	_ffa_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_ffa_btn.pressed.connect(func() -> void:
+		practice_requested.emit(_diff.selected, [3, 5, 7, 9][_bots.selected], true)
+	)
+	mrow.add_child(_ffa_btn)
 	var prow := HBoxContainer.new()
 	prow.add_theme_constant_override("separation", 8)
 	v.add_child(prow)
@@ -103,10 +113,10 @@ func _ready() -> void:
 	_bots.select(1)
 	_bots.custom_minimum_size = Vector2(120, 46)
 	prow.add_child(_bots)
-	var play := _button("PLAY", Color(0.95, 0.55, 0.2))
+	var play := _button("PRACTICE", Color(0.95, 0.55, 0.2))
 	play.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	play.pressed.connect(func() -> void:
-		practice_requested.emit(_diff.selected, [2, 4, 6, 8][_bots.selected])
+		practice_requested.emit(_diff.selected, [2, 4, 6, 8][_bots.selected], false)
 	)
 	prow.add_child(play)
 

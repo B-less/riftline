@@ -43,6 +43,10 @@ var _emote_t: float = -1.0
 var _emote_len: float = 0.0
 var _emote_orbit: float = 0.0
 var difficulty: int = 1
+var ffa: bool = false                 # Free-for-all vs bots (practice otherwise)
+const FFA_TIME := 480.0               # 8-minute matches
+var match_time: float = 0.0
+var _ffa_over_t: float = -1.0
 const DIFFICULTY_NAMES := ["EASY", "NORMAL", "HARD"]
 var health: int = 100
 var alive: bool = false
@@ -190,11 +194,15 @@ func is_local_alive() -> bool:
 # STARTING / LEAVING
 # ==============================================================================
 
-func start_practice(difficulty_idx: int, bot_count: int) -> void:
+func start_practice(difficulty_idx: int, bot_count: int, p_ffa: bool = false) -> void:
 	leave(false)
 	mode = Mode.PRACTICE
+	ffa = p_ffa
 	kills = 0
 	deaths = 0
+	match_time = 0.0
+	_match_over = false
+	_ffa_over_t = -1.0
 	difficulty = difficulty_idx
 	var react: Array[float] = [1.0, 0.5, 0.25]
 	var acc: Array[float] = [0.12, 0.26, 0.42]
@@ -216,6 +224,7 @@ func start_practice(difficulty_idx: int, bot_count: int) -> void:
 		b.damage_min = dmg_min[difficulty_idx]
 		b.damage_max = dmg_max[difficulty_idx]
 		b.view_range = sight[difficulty_idx]
+		b.ffa = ffa
 		add_child(b)
 		b.global_position = spawn_points[(i * 5 + 3) % spawn_points.size()] + Vector3(randf_range(-1.5, 1.5), 0, randf_range(-1.5, 1.5))
 		_bots.append(b)
@@ -275,6 +284,8 @@ func leave(to_menu: bool = true) -> void:
 	_respawn_srv.clear()
 	alive = false
 	_respawn_t = -1.0
+	_match_over = false
+	_ffa_over_t = -1.0
 	if to_menu:
 		mode = Mode.MENU
 		player.set("frozen", true)
@@ -351,8 +362,8 @@ func _local_die(killer: String, weapon: String, head: bool) -> void:
 
 
 ## Practice-mode damage (from hostile bots or your own grenade).
-func damage_local(amount: int, from_pos: Vector3, attacker: String, weapon: String, head: bool) -> void:
-	if not alive or is_networked():
+func damage_local(amount: int, from_pos: Vector3, attacker: String, weapon: String, head: bool, attacker_node: Node = null) -> void:
+	if not alive or is_networked() or _match_over:
 		return
 	health = maxi(0, health - amount)
 	_since_damage = 0.0
@@ -360,6 +371,9 @@ func damage_local(amount: int, from_pos: Vector3, attacker: String, weapon: Stri
 	if health <= 0:
 		_add_feed(attacker, "YOU", weapon, head)
 		_local_die(attacker, weapon, head)
+		if attacker_node != null and is_instance_valid(attacker_node):
+			attacker_node.set("kills", int(attacker_node.get("kills")) + 1)
+			_check_ffa_win(attacker, int(attacker_node.get("kills")))
 
 
 func _on_local_hurt(from_pos: Vector3) -> void:
@@ -372,7 +386,59 @@ func _on_local_hurt(from_pos: Vector3) -> void:
 
 func on_bot_killed(bot: Node, head: bool) -> void:
 	kills += 1
+	bot.set("deaths", int(bot.get("deaths")) + 1)
 	_add_feed("YOU", String(bot.get("bot_name")), String(weapons.call("short_name")), head)
+	_check_ffa_win("YOU", kills)
+
+
+func on_bot_killed_by_bot(victim: Node, killer: Node, head: bool) -> void:
+	victim.set("deaths", int(victim.get("deaths")) + 1)
+	killer.set("kills", int(killer.get("kills")) + 1)
+	_add_feed(String(killer.get("bot_name")), String(victim.get("bot_name")), String(killer.get("gun_name")), head)
+	_check_ffa_win(String(killer.get("bot_name")), int(killer.get("kills")))
+
+
+# ==============================================================================
+# FREE-FOR-ALL
+# ==============================================================================
+
+func time_left() -> float:
+	return maxf(0.0, FFA_TIME - match_time)
+
+
+func _check_ffa_win(who: String, score: int) -> void:
+	if ffa and not _match_over and score >= KILL_LIMIT:
+		_end_ffa(who)
+
+
+func _end_ffa(winner: String) -> void:
+	_match_over = true
+	_ffa_over_t = 8.0
+	player.set("frozen", true)
+	weapons.set_alive(false)
+	var rows := scoreboard()
+	var place := 1
+	for i in rows.size():
+		if bool(rows[i]["me"]):
+			place = i + 1
+	hud_event.emit("match_over", {"winner": winner, "place": place, "players": rows.size()})
+
+
+func _restart_ffa() -> void:
+	_match_over = false
+	_ffa_over_t = -1.0
+	match_time = 0.0
+	kills = 0
+	deaths = 0
+	kill_feed.clear()
+	for b in _bots:
+		b.set("kills", 0)
+		b.set("deaths", 0)
+		b.call("_respawn")
+	_spawn_local(_pick_spawn(_enemy_positions()))
+	weapons.set("grenades_left", 2)
+	weapons.emit_signal("grenades_changed", 2)
+	hud_event.emit("feed", {})
 
 
 func _add_feed(killer: String, victim: String, weapon: String, head: bool) -> void:
@@ -393,6 +459,17 @@ func _process(delta: float) -> void:
 		k = 1.0 - pow(1.0 - k, 3.0)
 		player.camera_feel.extra_drop = 1.15 * k
 		player.camera_feel.extra_roll = 35.0 * k
+	if mode == Mode.PRACTICE and ffa:
+		if _match_over:
+			_ffa_over_t -= delta
+			if _ffa_over_t <= 0.0:
+				_restart_ffa()
+			return
+		match_time += delta
+		if match_time >= FFA_TIME:
+			var rows := scoreboard()
+			_end_ffa("YOU" if bool(rows[0]["me"]) else String(rows[0]["name"]))
+			return
 	if mode == Mode.PRACTICE:
 		if alive:
 			_since_damage += delta
@@ -793,6 +870,13 @@ func scoreboard() -> Array:
 	var rows: Array = []
 	if mode == Mode.PRACTICE:
 		rows.append({"name": local_name, "kills": kills, "deaths": deaths, "me": true})
+		if ffa:
+			for b in _bots:
+				rows.append({"name": String(b.get("bot_name")), "kills": int(b.get("kills")), "deaths": int(b.get("deaths")), "me": false})
+			rows.sort_custom(func(a: Dictionary, c: Dictionary) -> bool:
+				if int(a["kills"]) != int(c["kills"]):
+					return int(a["kills"]) > int(c["kills"])
+				return int(a["deaths"]) < int(c["deaths"]))
 		return rows
 	for id: int in roster.keys():
 		var r: Dictionary = roster[id]

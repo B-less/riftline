@@ -29,6 +29,7 @@ Godot **4.5 or newer** (uses the AgX tonemapper). Mobile renderer.
 
 ## Game modes
 - **Practice**: you vs hostile bots (Easy / Normal / Hard, 2–8 bots). Bots patrol the port on a navmesh, hunt you, react after a short delay, strafe and fire in bursts, and ragdoll when killed. Health regenerates after 5 s out of combat.
+- **Free-for-all**: everyone vs everyone with 3–9 bots that also fight each other. First to 20 kills or most kills after 8 minutes wins; live scoreboard, timer, end screen with your placing, auto-restart.
 - **LAN multiplayer** (free-for-all, first to 20 kills, up to 16 players): one phone taps **HOST GAME**, everyone else on the same Wi-Fi or hotspot taps the game in the list (or types the host IP shown at the top of the host's screen) and **JOIN**. The host keeps health, kills and respawns; each phone simulates its own movement and shooting for zero-lag feel.
 
 ## Grenades

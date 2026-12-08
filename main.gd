@@ -118,10 +118,12 @@ func _setup_menu() -> void:
 		game.set_outfit(o)
 		weapons.set_camo(c)
 	)
-	menu.practice_requested.connect(func(d: int, n: int) -> void:
+	menu.practice_requested.connect(func(d: int, n: int, ffa: bool) -> void:
 		game.local_name = menu.player_name()
 		_enter_game()
-		game.start_practice(d, n)
+		game.start_practice(d, n, ffa)
+		if ffa:
+			touch_hud.toast("FREE-FOR-ALL  •  First to %d kills wins" % MatchScript.KILL_LIMIT, 4.0)
 	)
 	menu.host_requested.connect(func() -> void:
 		game.local_name = menu.player_name()
@@ -169,6 +171,9 @@ func _autostart() -> void:
 		if a == "--practice":
 			_enter_game()
 			game.start_practice(1, 4)
+		elif a == "--ffa":
+			_enter_game()
+			game.start_practice(1, 7, true)
 		elif a == "--host":
 			game.host_game()
 			_enter_game()
@@ -1683,8 +1688,8 @@ class TouchHUD extends CanvasLayer:
 		_death_label.set_anchors_preset(Control.PRESET_CENTER)
 		_death_label.offset_left = -300.0
 		_death_label.offset_right = 300.0
-		_death_label.offset_top = -120.0
-		_death_label.offset_bottom = -20.0
+		_death_label.offset_top = -255.0
+		_death_label.offset_bottom = -175.0
 		_death_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		_death_label.add_theme_font_size_override("font_size", 28)
 		_death_label.add_theme_constant_override("outline_size", 8)
@@ -1841,7 +1846,13 @@ class TouchHUD extends CanvasLayer:
 				_over_t = 0.0
 				_death_label.visible = true
 				_death_label.add_theme_color_override("font_color", Color(1.0, 0.85, 0.35))
-				_death_label.text = "%s WINS THE MATCH\nNew match starting..." % String(data.get("winner", "?"))
+				var win := String(data.get("winner", "?"))
+				if win == "YOU":
+					_death_label.text = "VICTORY  •  YOU WIN THE MATCH\nNew match starting..."
+				elif data.has("place"):
+					_death_label.text = "%s WINS  •  You placed #%d of %d\nNew match starting..." % [win, int(data["place"]), int(data["players"])]
+				else:
+					_death_label.text = "%s WINS THE MATCH\nNew match starting..." % win
 				_score_panel.visible = true
 				_refresh_scores()
 
@@ -2277,6 +2288,7 @@ class TouchHUD extends CanvasLayer:
 			k -= 1
 		if _dead_t >= 0.0:
 			_dead_t += delta
+		if _dead_t >= 0.0 and _over_t < 0.0:
 			var left := maxf(0.0, MatchScript.RESPAWN_TIME - _dead_t)
 			_death_label.text = "%s\nRespawning in %.0f" % [_death_text, ceil(left)] if left > 0.0 else "%s\nRespawning..." % _death_text
 		if _over_t >= 0.0:
@@ -2295,6 +2307,11 @@ class TouchHUD extends CanvasLayer:
 					_net_label.text = "HOST %s  •  %d players" % [game.host_ip, game.roster.size()]
 				MatchScript.Mode.CLIENT:
 					_net_label.text = "LAN  •  %d players" % game.roster.size()
+				MatchScript.Mode.PRACTICE when game.ffa:
+					var tl: float = game.time_left()
+					var rows: Array = game.scoreboard()
+					var lead := int(rows[0]["kills"]) if not rows.is_empty() else 0
+					_net_label.text = "FFA  %d:%02d  •  YOU %d  •  LEAD %d/%d" % [int(tl) / 60, int(tl) % 60, game.kills, lead, MatchScript.KILL_LIMIT]
 				MatchScript.Mode.PRACTICE:
 					_net_label.text = "PRACTICE %s  •  %d bots  •  %d kills" % [MatchScript.DIFFICULTY_NAMES[game.difficulty], game._bots.size(), game.kills]
 				_:
