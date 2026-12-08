@@ -269,6 +269,20 @@ func set_primary(id: String) -> void:
 	_select(0, true)
 
 
+## Swap the primary for a gun picked up off the floor. Returns the old one.
+func pick_up(id: String, ammo: int, reserve: int) -> Dictionary:
+	var old := {"id": loadout[0], "ammo": int(weapons[0]["ammo"]), "reserve": int(weapons[0]["reserve"])}
+	_cancel_action()
+	loadout[0] = id
+	(weapons[0]["model"]["root"] as Node3D).queue_free()
+	weapons[0] = _make_weapon(id)
+	weapons[0]["ammo"] = ammo
+	weapons[0]["reserve"] = reserve
+	set_camo(camo)
+	_select(0, false)
+	return old
+
+
 func is_scoped() -> bool:
 	return not is_melee() and String(current()["def"].get("optic", "")) == "scope" and ads_w > 0.85
 

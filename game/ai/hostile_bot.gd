@@ -196,6 +196,10 @@ func _die(impulse: Vector3, part: String) -> void:
 			(c as Label3D).visible = false
 	_respawn_t = 6.0
 	velocity = Vector3.ZERO
+	var pk: Node = match_node.get("pickups") if match_node != null else null
+	if pk != null:
+		var d: Dictionary = Catalog.GUNS[soldier.gun_id]
+		pk.call("drop_gun", soldier.gun_id, global_position, _rng.randi_range(int(d["mag"]) / 2, int(d["mag"])), int(d["mag"]) * _rng.randi_range(1, 2))
 
 
 func _respawn() -> void:

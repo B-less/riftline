@@ -239,6 +239,9 @@ func _setup_player() -> void:
 	world.player = player
 	world.apply_quality(world.quality, false)
 
+const PickupsScript := preload("res://game/combat/pickups.gd")
+const CombatHudScript := preload("res://game/ui/combat_hud.gd")
+
 func _setup_hud() -> void:
 	touch_hud = TouchHUD.new()
 	touch_hud.name = "TouchHUD"
@@ -248,6 +251,27 @@ func _setup_hud() -> void:
 	touch_hud.game = game
 	add_child(touch_hud)
 	touch_hud.setup(player, player.ctrl_config)
+	var pk := PickupsScript.new()
+	pk.name = "Pickups"
+	pk.game = game
+	pk.player = player
+	pk.weapons = weapons
+	pk.sfx = sfx
+	add_child(pk)
+	game.pickups = pk
+	var ch := CombatHudScript.new()
+	ch.name = "CombatHud"
+	ch.game = game
+	ch.player = player
+	ch.weapons = weapons
+	ch.pickups = pk
+	ch.sfx = sfx
+	ch.touch_hud = touch_hud
+	add_child(ch)
+	ch.setup()
+	world.quality_fallback.connect(func(back: String) -> void:
+		touch_hud.toast("This phone can't run that setting - switched back to %s" % back, 5.0)
+	)
 
 
 # ==============================================================================
@@ -2199,6 +2223,11 @@ class TouchHUD extends CanvasLayer:
 
 			if touch.position.x < 180.0 and touch.position.y < 75.0:
 				return
+
+			for blk in get_tree().get_nodes_in_group("hud_block"):
+				var bc := blk as Control
+				if bc.is_visible_in_tree() and bc.get_global_rect().has_point(touch.position):
+					return
 
 			if touch.position.x < vp.x * 0.45 and _joystick.active_finger == -1:
 				_joystick.begin_touch(touch.index, touch.position)

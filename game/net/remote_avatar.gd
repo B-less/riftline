@@ -133,6 +133,16 @@ func take_hit(damage: int, head_mult: float, _pos: Vector3, _normal: Vector3, sh
 	return {"damage": dmg, "headshot": head, "killed": false, "surface": "flesh"}
 
 
+func set_gun(id: String) -> void:
+	gun = id
+	if soldier == null:
+		return
+	if _flash.get_parent() != null:
+		_flash.get_parent().remove_child(_flash)
+	soldier.set_gun(id)
+	soldier.muzzle.add_child(_flash)
+
+
 func show_fire(from: Vector3, to: Vector3) -> void:
 	_flash_t = 0.0
 	soldier.fire()

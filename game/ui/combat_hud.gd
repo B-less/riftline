@@ -1,0 +1,210 @@
+extends CanvasLayer
+## Extra combat HUD on top of the touch controls:
+## - PICK UP button for floor weapons
+## - Mini radar: enemies show as red dots while they are shooting, loot as yellow
+## - Medals: double/triple kills, streaks, headshots, revenge, first blood
+
+const RADAR_RANGE := 45.0
+
+var game: Node
+var player: Node3D
+var weapons: Node
+var pickups: Node
+var sfx: Node
+var touch_hud: CanvasLayer
+
+var _pick_btn: Button
+var _radar: Control
+var _medal_box: VBoxContainer
+var _streak := 0
+var _multi := 0
+var _last_kill_t := -10.0
+var _last_killer := ""
+var _first_blood := true
+
+
+func setup() -> void:
+	layer = 2
+	_pick_btn = Button.new()
+	_pick_btn.add_to_group("hud_block")
+	_pick_btn.custom_minimum_size = Vector2(210, 66)
+	_pick_btn.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	_pick_btn.offset_left = -105.0
+	_pick_btn.offset_right = 105.0
+	_pick_btn.offset_top = -190.0
+	_pick_btn.offset_bottom = -124.0
+	_pick_btn.add_theme_font_size_override("font_size", 18)
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.95, 0.68, 0.2, 0.92)
+	sb.set_corner_radius_all(10)
+	sb.set_border_width_all(2)
+	sb.border_color = Color(1, 0.95, 0.8)
+	_pick_btn.add_theme_stylebox_override("normal", sb)
+	_pick_btn.add_theme_stylebox_override("hover", sb)
+	var sbp := sb.duplicate() as StyleBoxFlat
+	sbp.bg_color = Color(1.0, 0.85, 0.4)
+	_pick_btn.add_theme_stylebox_override("pressed", sbp)
+	_pick_btn.add_theme_color_override("font_color", Color(0.08, 0.06, 0.02))
+	_pick_btn.add_theme_color_override("font_pressed_color", Color(0.08, 0.06, 0.02))
+	_pick_btn.add_theme_color_override("font_hover_color", Color(0.08, 0.06, 0.02))
+	_pick_btn.visible = false
+	_pick_btn.pressed.connect(func() -> void: pickups.call("pick_up_focus"))
+	add_child(_pick_btn)
+
+	_radar = Control.new()
+	_radar.position = Vector2(14, 62)
+	_radar.size = Vector2(132, 132)
+	_radar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_radar.draw.connect(_draw_radar)
+	add_child(_radar)
+
+	_medal_box = VBoxContainer.new()
+	_medal_box.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	_medal_box.offset_left = -260.0
+	_medal_box.offset_right = 260.0
+	_medal_box.offset_top = 150.0
+	_medal_box.alignment = BoxContainer.ALIGNMENT_BEGIN
+	_medal_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_medal_box)
+
+	game.hud_event.connect(_on_event)
+	pickups.picked.connect(func(text: String) -> void:
+		_medal(text, Color(1.0, 0.85, 0.45), 20, false)
+	)
+
+
+func _process(_delta: float) -> void:
+	var in_game: bool = touch_hud.visible and int(game.get("mode")) != 0
+	_radar.visible = in_game
+	var f: Dictionary = pickups.get("focus")
+	_pick_btn.visible = in_game and not f.is_empty()
+	if _pick_btn.visible:
+		_pick_btn.text = "PICK UP\n%s" % String(pickups.Catalog.GUNS[f["id"]]["name"])
+	if in_game:
+		_radar.queue_redraw()
+
+
+# ------------------------------------------------------------------------------
+# Radar
+# ------------------------------------------------------------------------------
+
+func _draw_radar() -> void:
+	var c := _radar.size * 0.5
+	var r := c.x
+	_radar.draw_circle(c, r, Color(0.04, 0.06, 0.08, 0.55))
+	_radar.draw_arc(c, r, 0, TAU, 48, Color(0.6, 0.8, 0.95, 0.5), 2.0, true)
+	_radar.draw_arc(c, r * 0.5, 0, TAU, 32, Color(0.6, 0.8, 0.95, 0.18), 1.0, true)
+	_radar.draw_line(c - Vector2(r, 0), c + Vector2(r, 0), Color(0.6, 0.8, 0.95, 0.12), 1.0)
+	_radar.draw_line(c - Vector2(0, r), c + Vector2(0, r), Color(0.6, 0.8, 0.95, 0.12), 1.0)
+	var pp := player.global_position
+	var fwd := -player.global_basis.z
+	var yaw := atan2(fwd.x, -fwd.z)
+	var to_screen := func(p: Vector3) -> Vector2:
+		var d := Vector2(p.x - pp.x, p.z - pp.z) / RADAR_RANGE * r
+		return d.rotated(-yaw)
+	# Loot
+	for it: Dictionary in pickups.get("items"):
+		if float(it["respawn"]) > 0.0:
+			continue
+		var v: Vector2 = to_screen.call((it["node"] as Node3D).global_position)
+		if v.length() < r - 4.0:
+			var col := Color(1.0, 0.8, 0.3, 0.9) if it["kind"] == "gun" else Color(0.6, 1.0, 0.5, 0.9)
+			_radar.draw_rect(Rect2(c + v - Vector2(2.5, 2.5), Vector2(5, 5)), col)
+	# Enemies: visible on the radar while shooting (like unsuppressed fire).
+	var enemies: Array = []
+	enemies.append_array(game.get("_bots") as Array)
+	enemies.append_array((game.get("_avatars") as Dictionary).values())
+	for e in enemies:
+		var n := e as Node3D
+		if not is_instance_valid(n) or not n.visible:
+			continue
+		if n.has_method("is_dead") and bool(n.call("is_dead")):
+			continue
+		var ft := float(n.get("_flash_t"))
+		if ft > 2.5:
+			continue
+		var v: Vector2 = to_screen.call(n.global_position)
+		if v.length() > r - 4.0:
+			v = v.normalized() * (r - 4.0)
+		var a := clampf(1.0 - ft / 2.5, 0.2, 1.0)
+		_radar.draw_circle(c + v, 4.5, Color(1.0, 0.2, 0.15, a))
+	# You
+	var tri := PackedVector2Array([c + Vector2(0, -8), c + Vector2(6, 6), c + Vector2(-6, 6)])
+	_radar.draw_colored_polygon(tri, Color(1.0, 0.85, 0.35))
+
+
+# ------------------------------------------------------------------------------
+# Medals
+# ------------------------------------------------------------------------------
+
+func _on_event(kind: String, data: Dictionary) -> void:
+	match kind:
+		"feed":
+			var feed: Array = game.get("kill_feed")
+			if feed.is_empty():
+				return
+			var e: Dictionary = feed.back()
+			if float(e["t"]) > 0.05:
+				return
+			if String(e["killer"]) == "YOU":
+				_on_local_kill(e)
+			elif _first_blood and String(e["victim"]) != "YOU":
+				_first_blood = false
+		"died":
+			_streak = 0
+			_multi = 0
+			_last_killer = String(data.get("killer", ""))
+			if pickups != null:
+				pickups.call("drop_local_primary")
+		"spawn":
+			if weapons != null and game != null:
+				weapons.call("set_primary", String(game.get("local_gun")))
+		"match_over":
+			_first_blood = true
+			_streak = 0
+
+
+func _on_local_kill(e: Dictionary) -> void:
+	var now := Time.get_ticks_msec() * 0.001
+	_multi = _multi + 1 if now - _last_kill_t < 4.0 else 1
+	_last_kill_t = now
+	_streak += 1
+	if _first_blood:
+		_first_blood = false
+		_medal("FIRST BLOOD", Color(1.0, 0.35, 0.3), 30, true)
+	var multi_names := {2: "DOUBLE KILL", 3: "TRIPLE KILL", 4: "FURY KILL", 5: "FRENZY KILL"}
+	if _multi >= 2:
+		_medal(String(multi_names.get(mini(_multi, 5), "FRENZY KILL")), Color(1.0, 0.75, 0.2), 34, true)
+	var streaks := {3: "KILLING SPREE", 5: "RAMPAGE", 7: "UNSTOPPABLE", 10: "LEGENDARY", 15: "GODLIKE"}
+	if streaks.has(_streak):
+		_medal("%s  •  %d STREAK" % [streaks[_streak], _streak], Color(0.55, 0.85, 1.0), 30, true)
+	if String(e["victim"]) == _last_killer and _last_killer != "":
+		_last_killer = ""
+		_medal("REVENGE", Color(0.9, 0.55, 1.0), 26, false)
+	if bool(e["head"]):
+		_medal("HEADSHOT", Color(1.0, 0.95, 0.9), 22, false)
+
+
+func _medal(text: String, col: Color, size: int, loud: bool) -> void:
+	var l := Label.new()
+	l.text = text
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	l.add_theme_font_size_override("font_size", size)
+	l.add_theme_color_override("font_color", col)
+	l.add_theme_constant_override("outline_size", 8)
+	l.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.85))
+	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_medal_box.add_child(l)
+	while _medal_box.get_child_count() > 3:
+		_medal_box.get_child(0).free()
+	l.pivot_offset = Vector2(260, size * 0.6)
+	l.scale = Vector2(1.6, 1.6)
+	l.modulate.a = 0.0
+	var tw := l.create_tween()
+	tw.tween_property(l, "scale", Vector2.ONE, 0.18).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	tw.parallel().tween_property(l, "modulate:a", 1.0, 0.12)
+	tw.tween_interval(1.8)
+	tw.tween_property(l, "modulate:a", 0.0, 0.4)
+	tw.tween_callback(l.queue_free)
+	if loud and sfx != null:
+		sfx.play("kill", -3.0)

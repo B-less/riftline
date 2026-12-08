@@ -294,6 +294,22 @@ func _build_gun() -> void:
 	_ik_l = _make_ik("upperarm_l", "hand_l", guard, Vector3(0.45, 0.3, 0.9))
 
 
+## Swap the gun in the soldier's hands (picked up a different weapon).
+func set_gun(id: String) -> void:
+	if id == gun_id or gun_root == null:
+		return
+	gun_id = id
+	var was_visible := gun_root.visible
+	for ik in [_ik_r, _ik_l]:
+		if ik != null:
+			(ik as Node).queue_free()
+	gun_root.queue_free()
+	_build_gun()
+	gun_root.visible = was_visible
+	if ragdolled or not was_visible:
+		_set_ik(false)
+
+
 func _make_ik(root_bone: String, tip_bone: String, target: Node3D, magnet: Vector3) -> SkeletonIK3D:
 	var ik := SkeletonIK3D.new()
 	ik.root_bone = root_bone

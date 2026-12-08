@@ -7,15 +7,25 @@ class CaptureLogger extends Logger:
 	var _mutex := Mutex.new()
 	var lines: PackedStringArray = []
 	var count: int = 0
+	var _repeats: Dictionary = {}
 
 	func _log_error(function: String, file: String, line: int, code: String, rationale: String,
 			_editor_notify: bool, error_type: int, _script_backtraces: Array[ScriptBacktrace]) -> void:
 		var kind := "WARNING" if error_type == ERROR_TYPE_WARNING else "ERROR"
 		var msg := rationale if rationale != "" else code
+		var key := "%s: %s\n   at %s (%s:%d)" % [kind, msg, function, file.get_file(), line]
 		_mutex.lock()
-		lines.append("%s: %s\n   at %s (%s:%d)" % [kind, msg, function, file.get_file(), line])
-		if lines.size() > 40:
-			lines.remove_at(0)
+		# The same error every frame becomes one line with a counter.
+		var n: int = int(_repeats.get(key, 0)) + 1
+		_repeats[key] = n
+		if n == 1:
+			lines.append(key)
+			if lines.size() > 40:
+				lines.remove_at(0)
+		else:
+			var i := lines.find(key if n == 2 else "%s   (x%d)" % [key, n - 1])
+			if i >= 0:
+				lines[i] = "%s   (x%d)" % [key, n]
 		if error_type != ERROR_TYPE_WARNING:
 			count += 1
 		_mutex.unlock()

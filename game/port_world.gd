@@ -13,6 +13,7 @@ enum Quality { LOW, MEDIUM, HIGH }
 const QUALITY_NAMES := ["Low", "Medium", "High"]
 
 signal quality_changed(q: int)
+signal quality_fallback(back_to: String)
 
 var quality: int = Quality.MEDIUM
 var player: Node3D
@@ -73,6 +74,7 @@ func _ready() -> void:
 
 
 func _process(delta: float) -> void:
+	_update_quality_guard(delta)
 	if dust != null and player != null:
 		dust.global_position = player.global_position + Vector3(0.0, 1.4, 0.0)
 	if _auto_detect:
@@ -959,7 +961,17 @@ func _apply_navmesh(nm: NavigationMesh) -> void:
 # GRAPHICS QUALITY
 # ==============================================================================
 
+var _guard_prev: int = -1
+var _guard_t: float = -1.0
+var _guard_errors: int = 0
+
+
 func apply_quality(q: int, save: bool = true) -> void:
+	if save and q != quality:
+		# Watch the next seconds: if the GPU floods errors, go back.
+		_guard_prev = quality
+		_guard_t = 3.0
+		_guard_errors = _error_count()
 	quality = clampi(q, Quality.LOW, Quality.HIGH)
 	var vp := get_viewport()
 	var far := 450.0
@@ -992,12 +1004,15 @@ func apply_quality(q: int, save: bool = true) -> void:
 			dust.emitting = true
 			far = 350.0
 		Quality.HIGH:
+			var weak := is_weak_gpu() or OS.has_feature("mobile")
 			sun.shadow_enabled = true
 			env.fog_density = 0.0032
-			sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
-			sun.directional_shadow_max_distance = 100.0
-			RenderingServer.directional_shadow_atlas_set_size(4096, true)
-			vp.msaa_3d = Viewport.MSAA_4X
+			# Phone GPUs: 2 cascades, 2048 atlas, no MSAA (4096 maps and MSAA
+			# framebuffers fail on many of them and spam errors every frame).
+			sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS if weak else DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
+			sun.directional_shadow_max_distance = 70.0 if weak else 100.0
+			RenderingServer.directional_shadow_atlas_set_size(2048 if weak else 4096, true)
+			vp.msaa_3d = Viewport.MSAA_DISABLED if weak else Viewport.MSAA_4X
 			vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR
 			vp.scaling_3d_scale = 1.0
 			env.glow_enabled = true
@@ -1015,6 +1030,25 @@ func apply_quality(q: int, save: bool = true) -> void:
 		cfg.set_value("graphics", "version", 2)
 		cfg.save(SETTINGS_PATH)
 	quality_changed.emit(quality)
+
+
+func _error_count() -> int:
+	var el := get_node_or_null("/root/ErrorLog")
+	if el == null:
+		return 0
+	return int((el.get("logger") as Object).get("count"))
+
+
+func _update_quality_guard(delta: float) -> void:
+	if _guard_t < 0.0:
+		return
+	_guard_t -= delta
+	if _error_count() - _guard_errors > 15:
+		var back := _guard_prev
+		_guard_t = -1.0
+		apply_quality(back, true)
+		_guard_t = -1.0
+		quality_fallback.emit(QUALITY_NAMES[back])
 
 
 static func is_weak_gpu() -> bool:

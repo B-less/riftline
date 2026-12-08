@@ -32,6 +32,8 @@ var weapons: Node
 var fx: Node
 var sfx: Node
 var grenades: Node
+var pickups: Node
+var _protect_t: float = 0.0   # spawn protection
 var discovery: Node
 
 var local_name: String = "Player"
@@ -285,6 +287,8 @@ func leave(to_menu: bool = true) -> void:
 	alive = false
 	_respawn_t = -1.0
 	_match_over = false
+	if pickups != null:
+		pickups.call("clear_drops")
 	_ffa_over_t = -1.0
 	if to_menu:
 		mode = Mode.MENU
@@ -339,6 +343,9 @@ func _spawn_local(pos: Vector3) -> void:
 	weapons.refill()
 	weapons.set_alive(true)
 	_death_fx_t = -1.0
+	_protect_t = 1.5
+	if pickups != null:
+		pickups.call("place_world_items", spawn_points)
 	hud_event.emit("spawn", {})
 	hud_event.emit("health", {"hp": health})
 
@@ -363,7 +370,7 @@ func _local_die(killer: String, weapon: String, head: bool) -> void:
 
 ## Practice-mode damage (from hostile bots or your own grenade).
 func damage_local(amount: int, from_pos: Vector3, attacker: String, weapon: String, head: bool, attacker_node: Node = null) -> void:
-	if not alive or is_networked() or _match_over:
+	if not alive or is_networked() or _match_over or _protect_t > 0.0:
 		return
 	health = maxi(0, health - amount)
 	_since_damage = 0.0
@@ -450,6 +457,7 @@ func _add_feed(killer: String, victim: String, weapon: String, head: bool) -> vo
 
 func _process(delta: float) -> void:
 	_update_emote(delta)
+	_protect_t -= delta
 	for e in kill_feed:
 		e["t"] = float(e["t"]) + delta
 	# Death camera: drop and roll.
@@ -641,6 +649,21 @@ func _net_grenade_exploded(id: int, pos: Vector3) -> void:
 # ==============================================================================
 # NETWORKING: connection lifecycle
 # ==============================================================================
+
+## You picked up a different gun: show it in your hands on everyone's screen.
+func local_gun_changed(id: String) -> void:
+	if local_body != null:
+		local_body.call("set_gun", id)
+	if is_networked():
+		_net_gun.rpc(id)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _net_gun(id: String) -> void:
+	var av := _get_avatar(multiplayer.get_remote_sender_id())
+	if av != null:
+		av.call("set_gun", id)
+
 
 func _on_connected() -> void:
 	hud_event.emit("status", {"text": "Connected"})
