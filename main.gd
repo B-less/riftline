@@ -1,0 +1,1791 @@
+extends Node3D
+
+var player: PlayerController
+var touch_hud: TouchHUD
+var map: GreyboxPortMap
+
+func _ready() -> void:
+	_setup_environment()
+	_setup_map()
+	_setup_player()
+	_setup_hud()
+
+func _setup_environment() -> void:
+	var world_env := WorldEnvironment.new()
+	world_env.name = "WorldEnvironment"
+	var env := Environment.new()
+	env.background_mode = Environment.BG_SKY
+	var sky := Sky.new()
+	var sky_mat := ProceduralSkyMaterial.new()
+	sky_mat.sky_top_color = Color(0.24, 0.40, 0.62)
+	sky_mat.sky_horizon_color = Color(0.86, 0.66, 0.46)
+	sky_mat.ground_bottom_color = Color(0.14, 0.14, 0.16)
+	sky_mat.ground_horizon_color = Color(0.42, 0.36, 0.32)
+	sky.sky_material = sky_mat
+	env.sky = sky
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
+	env.ambient_light_energy = 0.65
+	env.tonemap_mode = Environment.TONE_MAPPER_ACES
+	world_env.environment = env
+	add_child(world_env)
+
+	var sun := DirectionalLight3D.new()
+	sun.name = "SunLight"
+	sun.rotation_degrees = Vector3(-28.0, 42.0, 0.0)
+	sun.light_color = Color(1.0, 0.88, 0.72)
+	sun.light_energy = 1.65
+	sun.shadow_enabled = true
+	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+	sun.directional_shadow_max_distance = 90.0
+	add_child(sun)
+
+func _setup_map() -> void:
+	map = GreyboxPortMap.new()
+	map.name = "GreyboxPortMap"
+	add_child(map)
+
+func _setup_player() -> void:
+	player = PlayerController.new()
+	player.name = "Player"
+	player.position = Vector3(0.0, 0.1, 4.0)
+	add_child(player)
+
+func _setup_hud() -> void:
+	touch_hud = TouchHUD.new()
+	touch_hud.name = "TouchHUD"
+	add_child(touch_hud)
+	touch_hud.setup(player, player.ctrl_config)
+
+
+# ==============================================================================
+# CONFIGS
+# ==============================================================================
+
+class MovementConfig extends Resource:
+	@export_group("Speeds (m/s)")
+	@export var walk_speed: float = 4.8
+	@export var sprint_speed: float = 7.4
+	@export var tac_sprint_speed: float = 9.1
+	@export var crouch_speed: float = 2.8
+	@export var ads_speed_mult: float = 0.65
+	@export var strafe_speed_mult: float = 0.90
+	@export var backward_speed_mult: float = 0.78
+
+	@export_group("Acceleration Curves")
+	@export var ground_accel: float = 24.0
+	@export var ground_decel: float = 28.0
+	@export var sprint_accel: float = 18.0
+	@export var air_accel: float = 10.5
+	@export var air_max_speed: float = 7.6
+
+	@export_group("Jump & Gravity")
+	@export var gravity: float = 22.0
+	@export var jump_velocity: float = 7.8
+	@export var coyote_time: float = 0.14
+	@export var jump_buffer_time: float = 0.14
+
+	@export_group("Crouch & Slide")
+	@export var stand_height: float = 1.80
+	@export var crouch_height: float = 1.05
+	@export var stand_eye_height: float = 1.62
+	@export var crouch_eye_height: float = 0.92
+	@export var capsule_radius: float = 0.36
+	@export var crouch_transition_speed: float = 12.0
+
+	@export var slide_trigger_min_speed: float = 6.0
+	@export var slide_initial_boost: float = 3.2
+	@export var slide_max_speed: float = 13.5
+	@export var slide_min_exit_speed: float = 3.4
+	@export var slide_friction_flat: float = 6.8
+	@export var slide_downhill_accel: float = 14.5
+	@export var slide_uphill_friction: float = 14.0
+	@export var slide_steer_accel: float = 5.5
+	@export var slide_max_duration: float = 1.15
+	@export var slide_cooldown: float = 0.28
+	@export var slide_jump_speed_preserve: float = 1.04
+
+	@export_group("Mantle / Vault")
+	@export var mantle_min_height: float = 0.50
+	@export var mantle_max_height: float = 1.85
+	@export var mantle_reach: float = 0.90
+	@export var mantle_duration: float = 0.38
+	@export var mantle_exit_speed: float = 4.2
+
+	@export_group("Lean")
+	@export var lean_offset: float = 0.28
+	@export var lean_speed: float = 11.0
+
+
+class CameraConfig extends Resource:
+	@export_group("FOV")
+	@export var base_fov: float = 78.0
+	@export var sprint_fov_boost: float = 8.0
+	@export var tac_sprint_fov_boost: float = 10.5
+	@export var slide_fov_boost: float = 12.0
+	@export var ads_fov_shift: float = -20.0
+	@export var fov_lerp_speed: float = 10.0
+
+	@export_group("Head Bob")
+	@export var walk_bob_freq: float = 9.5
+	@export var walk_bob_amp_y: float = 0.032
+	@export var walk_bob_amp_x: float = 0.020
+	@export var sprint_bob_freq: float = 13.2
+	@export var sprint_bob_amp_y: float = 0.058
+	@export var sprint_bob_amp_x: float = 0.036
+	@export var tac_sprint_bob_freq: float = 15.0
+	@export var tac_sprint_bob_amp_y: float = 0.072
+	@export var tac_sprint_bob_amp_x: float = 0.044
+	@export var crouch_bob_mult: float = 0.55
+	@export var ads_bob_mult: float = 0.35
+
+	@export_group("Tilt & Lean")
+	@export var strafe_tilt_deg: float = 2.4
+	@export var slide_tilt_deg: float = 7.5
+	@export var lean_roll_deg: float = 9.5
+	@export var tilt_lerp_speed: float = 10.5
+
+	@export_group("Springs (Landing, Mantle, Recoil)")
+	@export var landing_stiffness: float = 165.0
+	@export var landing_damping: float = 18.0
+	@export var landing_max_dip: float = 0.24
+	@export var landing_max_pitch_deg: float = 5.5
+
+	@export var recoil_stiffness: float = 260.0
+	@export var recoil_damping: float = 22.0
+
+
+class ControlsConfig extends Resource:
+	@export_group("Look & Gyro")
+	@export var look_sensitivity: float = 0.24
+	@export var ads_sensitivity_mult: float = 0.58
+	@export var gyro_enabled: bool = false
+	@export var gyro_sensitivity: float = 1.15
+	@export var gyro_deadzone: float = 0.015
+	@export var pitch_min_deg: float = -84.0
+	@export var pitch_max_deg: float = 84.0
+
+	@export_group("Virtual Joystick")
+	@export var joystick_outer_radius: float = 92.0
+	@export var joystick_knob_radius: float = 38.0
+	@export var joystick_deadzone: float = 0.14
+	@export var joystick_sprint_threshold: float = 0.85
+	@export var joystick_tac_reset_threshold: float = 0.45
+	@export var joystick_double_tap_window: float = 0.38
+
+	@export_group("Touch Gestures")
+	@export var inspect_hold_threshold: float = 0.32
+
+
+# ==============================================================================
+# SPRINGS
+# ==============================================================================
+
+class SpringFloat extends RefCounted:
+	var value: float = 0.0
+	var target: float = 0.0
+	var velocity: float = 0.0
+	var stiffness: float = 180.0
+	var damping: float = 18.0
+
+	func _init(p_stiffness: float = 180.0, p_damping: float = 18.0) -> void:
+		stiffness = p_stiffness
+		damping = p_damping
+
+	func configure(p_stiffness: float, p_damping: float) -> void:
+		stiffness = p_stiffness
+		damping = p_damping
+
+	func add_impulse(impulse: float) -> void:
+		velocity += impulse
+
+	func step(delta: float) -> float:
+		var dt := minf(delta, 0.05)
+		var force := (target - value) * stiffness
+		var damp_force := velocity * damping
+		velocity += (force - damp_force) * dt
+		value += velocity * dt
+		return value
+
+	func reset(new_value: float = 0.0) -> void:
+		value = new_value
+		target = new_value
+		velocity = 0.0
+
+
+class SpringVector3 extends RefCounted:
+	var value: Vector3 = Vector3.ZERO
+	var target: Vector3 = Vector3.ZERO
+	var velocity: Vector3 = Vector3.ZERO
+	var stiffness: float = 180.0
+	var damping: float = 18.0
+
+	func _init(p_stiffness: float = 180.0, p_damping: float = 18.0) -> void:
+		stiffness = p_stiffness
+		damping = p_damping
+
+	func configure(p_stiffness: float, p_damping: float) -> void:
+		stiffness = p_stiffness
+		damping = p_damping
+
+	func add_impulse(impulse: Vector3) -> void:
+		velocity += impulse
+
+	func step(delta: float) -> Vector3:
+		var dt := minf(delta, 0.05)
+		var force := (target - value) * stiffness
+		var damp_force := velocity * damping
+		velocity += (force - damp_force) * dt
+		value += velocity * dt
+		return value
+
+	func reset(new_value: Vector3 = Vector3.ZERO) -> void:
+		value = new_value
+		target = new_value
+		velocity = Vector3.ZERO
+
+
+# ==============================================================================
+# MOVEMENT STATE MACHINE & CAMERA FEEL
+# ==============================================================================
+
+class MovementStateMachine extends RefCounted:
+	enum State {
+		IDLE,
+		WALK,
+		SPRINT,
+		TAC_SPRINT,
+		CROUCH,
+		SLIDE,
+		AIR,
+		MANTLE,
+	}
+
+	signal state_changed(old_state: State, new_state: State)
+
+	var current_state: State = State.IDLE
+	var previous_state: State = State.IDLE
+	var state_time: float = 0.0
+
+	func update(delta: float) -> void:
+		state_time += delta
+
+	func set_state(new_state: State) -> void:
+		if new_state == current_state:
+			return
+		previous_state = current_state
+		current_state = new_state
+		state_time = 0.0
+		state_changed.emit(previous_state, current_state)
+
+	func is_grounded_state() -> bool:
+		return current_state != State.AIR and current_state != State.MANTLE
+
+	func is_sprinting_state() -> bool:
+		return current_state == State.SPRINT or current_state == State.TAC_SPRINT
+
+	func is_crouched_state() -> bool:
+		return current_state == State.CROUCH or current_state == State.SLIDE
+
+	func allows_lean() -> bool:
+		return current_state == State.IDLE or current_state == State.WALK or current_state == State.CROUCH
+
+	func get_state_name(s: State = current_state) -> String:
+		match s:
+			State.IDLE:
+				return "IDLE"
+			State.WALK:
+				return "WALK"
+			State.SPRINT:
+				return "SPRINT"
+			State.TAC_SPRINT:
+				return "TAC_SPRINT"
+			State.CROUCH:
+				return "CROUCH"
+			State.SLIDE:
+				return "SLIDE"
+			State.AIR:
+				return "AIR"
+			State.MANTLE:
+				return "MANTLE"
+			_:
+				return "UNKNOWN"
+
+
+class CameraFeel extends Node3D:
+	var config: CameraConfig
+	var camera: Camera3D
+
+	var _bob_phase: float = 0.0
+	var _current_fov: float = 78.0
+	var _current_roll_deg: float = 0.0
+	var _current_lean_x: float = 0.0
+
+	var _landing_pos_spring: SpringFloat
+	var _landing_pitch_spring: SpringFloat
+	var _recoil_rot_spring: SpringVector3
+	var _mantle_pitch_spring: SpringFloat
+	var _mantle_roll_spring: SpringFloat
+
+	func setup(p_config: CameraConfig, p_camera: Camera3D) -> void:
+		config = p_config
+		camera = p_camera
+		_current_fov = config.base_fov
+		camera.fov = _current_fov
+
+		_landing_pos_spring = SpringFloat.new(config.landing_stiffness, config.landing_damping)
+		_landing_pitch_spring = SpringFloat.new(config.landing_stiffness, config.landing_damping)
+		_recoil_rot_spring = SpringVector3.new(config.recoil_stiffness, config.recoil_damping)
+		_mantle_pitch_spring = SpringFloat.new(150.0, 16.0)
+		_mantle_roll_spring = SpringFloat.new(150.0, 16.0)
+
+	func set_base_fov(fov: float) -> void:
+		config.base_fov = clampf(fov, 60.0, 105.0)
+
+	func apply_landing_impact(normalized_intensity: float) -> void:
+		var intensity := clampf(normalized_intensity, 0.0, 1.0)
+		_landing_pos_spring.add_impulse(-intensity * config.landing_max_dip * 22.0)
+		_landing_pitch_spring.add_impulse(-intensity * config.landing_max_pitch_deg * 18.0)
+
+	func apply_mantle_impulse() -> void:
+		_landing_pos_spring.add_impulse(-2.2)
+		_mantle_pitch_spring.add_impulse(-65.0)
+		_mantle_roll_spring.add_impulse(42.0)
+
+	func add_recoil_kick(pitch_deg: float, yaw_deg: float, roll_deg: float = 0.0) -> void:
+		_recoil_rot_spring.add_impulse(Vector3(pitch_deg, yaw_deg, roll_deg) * 18.0)
+
+	func update_feel(
+		delta: float,
+		state: MovementStateMachine.State,
+		local_horizontal_vel: Vector2,
+		horizontal_speed: float,
+		is_ads: bool,
+		lean_dir: int,
+		slide_tilt_sign: float,
+		wall_lean_limit: float
+	) -> void:
+		if camera == null or config == null:
+			return
+
+		var target_fov := config.base_fov
+		if is_ads and state != MovementStateMachine.State.SLIDE:
+			target_fov += config.ads_fov_shift
+		elif state == MovementStateMachine.State.SPRINT:
+			target_fov += config.sprint_fov_boost
+		elif state == MovementStateMachine.State.TAC_SPRINT:
+			target_fov += config.tac_sprint_fov_boost
+		elif state == MovementStateMachine.State.SLIDE:
+			target_fov += config.slide_fov_boost
+
+		_current_fov = lerpf(_current_fov, target_fov, 1.0 - exp(-config.fov_lerp_speed * delta))
+		camera.fov = _current_fov
+
+		var bob_freq := 0.0
+		var bob_amp_x := 0.0
+		var bob_amp_y := 0.0
+
+		match state:
+			MovementStateMachine.State.WALK:
+				bob_freq = config.walk_bob_freq
+				bob_amp_x = config.walk_bob_amp_x
+				bob_amp_y = config.walk_bob_amp_y
+			MovementStateMachine.State.SPRINT:
+				bob_freq = config.sprint_bob_freq
+				bob_amp_x = config.sprint_bob_amp_x
+				bob_amp_y = config.sprint_bob_amp_y
+			MovementStateMachine.State.TAC_SPRINT:
+				bob_freq = config.tac_sprint_bob_freq
+				bob_amp_x = config.tac_sprint_bob_amp_x
+				bob_amp_y = config.tac_sprint_bob_amp_y
+			MovementStateMachine.State.CROUCH:
+				bob_freq = config.walk_bob_freq * 0.85
+				bob_amp_x = config.walk_bob_amp_x * config.crouch_bob_mult
+				bob_amp_y = config.walk_bob_amp_y * config.crouch_bob_mult
+
+		var speed_factor := clampf(horizontal_speed / 4.8, 0.0, 1.4)
+		if bob_freq > 0.0 and speed_factor > 0.05:
+			_bob_phase += delta * bob_freq * clampf(speed_factor, 0.5, 1.35)
+		else:
+			_bob_phase = fmod(_bob_phase, TAU)
+
+		var ads_scale := config.ads_bob_mult if is_ads else 1.0
+		var bob_offset_x := cos(_bob_phase * 0.5) * bob_amp_x * speed_factor * ads_scale
+		var bob_offset_y := absf(sin(_bob_phase)) * bob_amp_y * speed_factor * ads_scale - (bob_amp_y * 0.5 * speed_factor * ads_scale)
+
+		var target_roll_deg := 0.0
+		var strafe_norm := clampf(local_horizontal_vel.x / 5.0, -1.0, 1.0)
+		target_roll_deg -= strafe_norm * config.strafe_tilt_deg
+
+		if state == MovementStateMachine.State.SLIDE:
+			target_roll_deg += slide_tilt_sign * config.slide_tilt_deg
+
+		var target_lean_x := float(lean_dir) * wall_lean_limit
+		target_roll_deg -= float(lean_dir) * config.lean_roll_deg * (wall_lean_limit / maxf(0.01, 0.28))
+
+		_current_roll_deg = lerpf(_current_roll_deg, target_roll_deg, 1.0 - exp(-config.tilt_lerp_speed * delta))
+		_current_lean_x = lerpf(_current_lean_x, target_lean_x, 1.0 - exp(-config.tilt_lerp_speed * delta))
+
+		var land_y := clampf(_landing_pos_spring.step(delta), -config.landing_max_dip, config.landing_max_dip * 0.5)
+		var land_pitch := _landing_pitch_spring.step(delta)
+		var mantle_pitch := _mantle_pitch_spring.step(delta)
+		var mantle_roll := _mantle_roll_spring.step(delta)
+		var recoil_rot := _recoil_rot_spring.step(delta)
+
+		camera.position = Vector3(_current_lean_x + bob_offset_x, bob_offset_y + land_y, 0.0)
+		camera.rotation_degrees = Vector3(
+			land_pitch + mantle_pitch + recoil_rot.x,
+			recoil_rot.y,
+			_current_roll_deg + mantle_roll + recoil_rot.z
+		)
+
+
+# ==============================================================================
+# PLAYER CONTROLLER
+# ==============================================================================
+
+class PlayerController extends CharacterBody3D:
+	signal movement_state_changed(state_name: String)
+
+	var move_config: MovementConfig = MovementConfig.new()
+	var cam_config: CameraConfig = CameraConfig.new()
+	var ctrl_config: ControlsConfig = ControlsConfig.new()
+
+	var state_machine: MovementStateMachine = MovementStateMachine.new()
+	var camera_feel: CameraFeel
+
+	var collision_shape: CollisionShape3D
+	var capsule_shape: CapsuleShape3D
+	var camera_pivot: Node3D
+	var camera_rig: Node3D
+	var camera: Camera3D
+
+	var move_input: Vector2 = Vector2.ZERO
+	var sprint_intent: bool = false
+	var tac_sprint_intent: bool = false
+	var is_ads_held: bool = false
+
+	var _yaw_deg: float = 0.0
+	var _pitch_deg: float = 0.0
+	var _lean_dir: int = 0
+	var _wants_crouch: bool = false
+
+	var _coyote_timer: float = 0.0
+	var _jump_buffer_timer: float = 0.0
+	var _slide_timer: float = 0.0
+	var _slide_cooldown_timer: float = 0.0
+	var _slide_dir: Vector3 = Vector3.FORWARD
+	var _slide_tilt_sign: float = 1.0
+
+	var _mantle_timer: float = 0.0
+	var _mantle_start: Vector3 = Vector3.ZERO
+	var _mantle_mid: Vector3 = Vector3.ZERO
+	var _mantle_end: Vector3 = Vector3.ZERO
+
+	var _current_capsule_height: float = 1.80
+	var _current_eye_height: float = 1.62
+	var _was_on_floor: bool = true
+	var _peak_fall_speed: float = 0.0
+
+	func _ready() -> void:
+		floor_max_angle = deg_to_rad(48.0)
+		floor_snap_length = 0.25
+		wall_min_slide_angle = deg_to_rad(15.0)
+		_build_rig()
+		state_machine.state_changed.connect(_on_state_changed)
+		movement_state_changed.emit(state_machine.get_state_name())
+
+	func _build_rig() -> void:
+		collision_shape = CollisionShape3D.new()
+		collision_shape.name = "BodyCollider"
+		capsule_shape = CapsuleShape3D.new()
+		capsule_shape.radius = move_config.capsule_radius
+		capsule_shape.height = move_config.stand_height
+		collision_shape.shape = capsule_shape
+		collision_shape.position = Vector3(0.0, move_config.stand_height * 0.5, 0.0)
+		add_child(collision_shape)
+
+		camera_pivot = Node3D.new()
+		camera_pivot.name = "CameraPivot"
+		camera_pivot.position = Vector3(0.0, move_config.stand_eye_height, 0.0)
+		add_child(camera_pivot)
+
+		camera_rig = CameraFeel.new()
+		camera_rig.name = "CameraRig"
+		camera_pivot.add_child(camera_rig)
+		camera_feel = camera_rig as CameraFeel
+
+		camera = Camera3D.new()
+		camera.name = "PlayerCamera"
+		camera.current = true
+		camera.near = 0.05
+		camera.far = 450.0
+		camera_rig.add_child(camera)
+
+		camera_feel.setup(cam_config, camera)
+
+	func _on_state_changed(_old_s: MovementStateMachine.State, new_s: MovementStateMachine.State) -> void:
+		movement_state_changed.emit(state_machine.get_state_name(new_s))
+
+	func set_move_vector(vec: Vector2, sprint: bool, tac_sprint: bool) -> void:
+		move_input = vec
+		sprint_intent = sprint
+		tac_sprint_intent = tac_sprint
+
+	func add_look_delta(delta_px: Vector2) -> void:
+		var mult := ctrl_config.ads_sensitivity_mult if is_ads_held else 1.0
+		var sens := ctrl_config.look_sensitivity * mult
+		_yaw_deg -= delta_px.x * sens
+		_pitch_deg = clampf(_pitch_deg - delta_px.y * sens, ctrl_config.pitch_min_deg, ctrl_config.pitch_max_deg)
+		_apply_look_rotation()
+
+	func set_ads_held(held: bool) -> void:
+		is_ads_held = held
+
+	func request_jump() -> void:
+		_jump_buffer_timer = move_config.jump_buffer_time
+
+	func request_crouch_or_slide() -> void:
+		if state_machine.current_state == MovementStateMachine.State.MANTLE:
+			return
+
+		if state_machine.current_state == MovementStateMachine.State.SLIDE:
+			_wants_crouch = false
+			return
+
+		var horiz_speed := Vector2(velocity.x, velocity.z).length()
+		var can_slide := is_on_floor() and _slide_cooldown_timer <= 0.0 and (
+			state_machine.is_sprinting_state() or horiz_speed >= move_config.slide_trigger_min_speed
+		)
+
+		if can_slide and move_input.y > 0.25:
+			_start_slide()
+			return
+
+		_wants_crouch = not _wants_crouch
+
+	func toggle_lean(dir: int) -> void:
+		if _lean_dir == dir:
+			_lean_dir = 0
+		else:
+			_lean_dir = dir
+
+	func _apply_look_rotation() -> void:
+		rotation_degrees.y = _yaw_deg
+		if camera_pivot != null:
+			camera_pivot.rotation_degrees.x = _pitch_deg
+
+	func _process(delta: float) -> void:
+		if ctrl_config.gyro_enabled:
+			var gyro := Input.get_gyroscope()
+			if gyro.length() > ctrl_config.gyro_deadzone:
+				var mult := ctrl_config.ads_sensitivity_mult if is_ads_held else 1.0
+				var gyro_scale := rad_to_deg(delta) * ctrl_config.gyro_sensitivity * mult
+				_yaw_deg += gyro.y * gyro_scale
+				_pitch_deg = clampf(_pitch_deg + gyro.x * gyro_scale, ctrl_config.pitch_min_deg, ctrl_config.pitch_max_deg)
+				_apply_look_rotation()
+
+	func _physics_process(delta: float) -> void:
+		state_machine.update(delta)
+		_slide_cooldown_timer = maxf(0.0, _slide_cooldown_timer - delta)
+		_jump_buffer_timer = maxf(0.0, _jump_buffer_timer - delta)
+
+		if not state_machine.allows_lean() and _lean_dir != 0:
+			_lean_dir = 0
+
+		if state_machine.current_state == MovementStateMachine.State.MANTLE:
+			_process_mantle(delta)
+			_update_collider_and_eye(delta, false)
+			_update_camera_feel(delta)
+			return
+
+		var grounded := is_on_floor()
+		if grounded:
+			_coyote_timer = move_config.coyote_time
+			if not _was_on_floor and _peak_fall_speed < -2.5:
+				var impact := clampf((-_peak_fall_speed - 2.5) / 13.0, 0.12, 1.0)
+				camera_feel.apply_landing_impact(impact)
+			_peak_fall_speed = 0.0
+		else:
+			_coyote_timer = maxf(0.0, _coyote_timer - delta)
+			if velocity.y < _peak_fall_speed:
+				_peak_fall_speed = velocity.y
+
+		_was_on_floor = grounded
+
+		if _try_mantle(grounded):
+			_update_collider_and_eye(delta, false)
+			_update_camera_feel(delta)
+			return
+
+		if state_machine.current_state == MovementStateMachine.State.SLIDE:
+			_process_slide(delta, grounded)
+		elif not grounded:
+			state_machine.set_state(MovementStateMachine.State.AIR)
+			_process_air(delta)
+		else:
+			_process_ground(delta)
+
+		if _jump_buffer_timer > 0.0:
+			if state_machine.current_state == MovementStateMachine.State.SLIDE:
+				_execute_slide_jump()
+			elif _coyote_timer > 0.0 and _can_stand_up():
+				_execute_jump()
+
+		move_and_slide()
+
+		if is_on_floor() and velocity.y <= 0.1:
+			floor_snap_length = 0.25
+
+		var crouch_shape := state_machine.is_crouched_state() or _wants_crouch
+		_update_collider_and_eye(delta, crouch_shape)
+		_update_camera_feel(delta)
+
+	func _get_wish_direction() -> Vector3:
+		var forward := -global_transform.basis.z
+		var right := global_transform.basis.x
+		forward.y = 0.0
+		right.y = 0.0
+		forward = forward.normalized()
+		right = right.normalized()
+		var wish := (forward * move_input.y + right * move_input.x)
+		if wish.length_squared() > 1.0:
+			wish = wish.normalized()
+		return wish
+
+	func _process_ground(delta: float) -> void:
+		var wish_dir := _get_wish_direction()
+		var has_move := wish_dir.length_squared() > 0.01
+		var forced_crouch := _wants_crouch or (state_machine.is_crouched_state() and not _can_stand_up())
+
+		if forced_crouch:
+			state_machine.set_state(MovementStateMachine.State.CROUCH)
+		elif not has_move:
+			state_machine.set_state(MovementStateMachine.State.IDLE)
+		elif tac_sprint_intent and move_input.y > 0.65 and not is_ads_held:
+			state_machine.set_state(MovementStateMachine.State.TAC_SPRINT)
+		elif sprint_intent and move_input.y > 0.65 and not is_ads_held:
+			state_machine.set_state(MovementStateMachine.State.SPRINT)
+		else:
+			state_machine.set_state(MovementStateMachine.State.WALK)
+
+		var target_speed := 0.0
+		match state_machine.current_state:
+			MovementStateMachine.State.WALK:
+				target_speed = move_config.walk_speed
+				if move_input.y < -0.1:
+					target_speed *= move_config.backward_speed_mult
+				elif absf(move_input.x) > absf(move_input.y):
+					target_speed *= move_config.strafe_speed_mult
+			MovementStateMachine.State.SPRINT:
+				target_speed = move_config.sprint_speed
+			MovementStateMachine.State.TAC_SPRINT:
+				target_speed = move_config.tac_sprint_speed
+			MovementStateMachine.State.CROUCH:
+				target_speed = move_config.crouch_speed
+
+		if is_ads_held and not state_machine.is_sprinting_state():
+			target_speed *= move_config.ads_speed_mult
+
+		var target_vel := wish_dir * target_speed
+		var horiz_vel := Vector3(velocity.x, 0.0, velocity.z)
+		var rate := move_config.sprint_accel if state_machine.is_sprinting_state() else move_config.ground_accel
+		if not has_move:
+			rate = move_config.ground_decel
+
+		horiz_vel = horiz_vel.move_toward(target_vel, rate * delta)
+		velocity.x = horiz_vel.x
+		velocity.z = horiz_vel.z
+		velocity.y = 0.0
+
+	func _process_air(delta: float) -> void:
+		velocity.y -= move_config.gravity * delta
+		var wish_dir := _get_wish_direction()
+		if wish_dir.length_squared() > 0.01:
+			var horiz := Vector3(velocity.x, 0.0, velocity.z)
+			var current_proj := horiz.dot(wish_dir)
+			var add_speed := move_config.air_max_speed - current_proj
+			if add_speed > 0.0:
+				var accel_step := minf(move_config.air_accel * move_config.air_max_speed * delta, add_speed)
+				horiz += wish_dir * accel_step
+				velocity.x = horiz.x
+				velocity.z = horiz.z
+
+	func _start_slide() -> void:
+		state_machine.set_state(MovementStateMachine.State.SLIDE)
+		_wants_crouch = true
+		_slide_timer = 0.0
+		_lean_dir = 0
+
+		var horiz := Vector3(velocity.x, 0.0, velocity.z)
+		if horiz.length() > 0.5:
+			_slide_dir = horiz.normalized()
+		else:
+			_slide_dir = (-global_transform.basis.z * Vector3(1, 0, 1)).normalized()
+
+		_slide_tilt_sign = -1.0 if move_input.x >= 0.0 else 1.0
+		var boosted_speed := minf(horiz.length() + move_config.slide_initial_boost, move_config.slide_max_speed)
+		velocity.x = _slide_dir.x * boosted_speed
+		velocity.z = _slide_dir.z * boosted_speed
+
+	func _process_slide(delta: float, grounded: bool) -> void:
+		_slide_timer += delta
+		if not grounded:
+			velocity.y -= move_config.gravity * delta
+			if _slide_timer > 0.2:
+				_wants_crouch = false
+				state_machine.set_state(MovementStateMachine.State.AIR)
+			return
+
+		var horiz := Vector3(velocity.x, 0.0, velocity.z)
+		var speed := horiz.length()
+		var floor_normal := get_floor_normal()
+
+		var downhill := Vector3.DOWN - floor_normal * Vector3.DOWN.dot(floor_normal)
+		var slope_dot := 0.0
+		if downhill.length_squared() > 0.001 and speed > 0.1:
+			var downhill_dir := downhill.normalized()
+			slope_dot = horiz.normalized().dot(downhill_dir)
+
+		var wish := _get_wish_direction()
+		if wish.length_squared() > 0.01 and speed > 0.5:
+			var side_wish := wish - _slide_dir * wish.dot(_slide_dir)
+			_slide_dir = (_slide_dir + side_wish * move_config.slide_steer_accel * delta * 0.25).normalized()
+
+		if slope_dot > 0.08:
+			speed = minf(speed + move_config.slide_downhill_accel * slope_dot * delta, move_config.slide_max_speed)
+		else:
+			var friction := move_config.slide_friction_flat
+			if slope_dot < -0.08:
+				friction = move_config.slide_uphill_friction
+			speed = maxf(0.0, speed - friction * delta)
+
+		horiz = _slide_dir * speed
+		velocity.x = horiz.x
+		velocity.z = horiz.z
+		velocity.y = 0.0
+
+		var expired := _slide_timer >= move_config.slide_max_duration and slope_dot <= 0.12
+		if speed <= move_config.slide_min_exit_speed or expired:
+			_slide_cooldown_timer = move_config.slide_cooldown
+			if _can_stand_up() and not _wants_crouch:
+				state_machine.set_state(MovementStateMachine.State.WALK)
+			else:
+				_wants_crouch = true
+				state_machine.set_state(MovementStateMachine.State.CROUCH)
+
+	func _execute_jump() -> void:
+		_jump_buffer_timer = 0.0
+		_coyote_timer = 0.0
+		_wants_crouch = false
+		floor_snap_length = 0.0
+		velocity.y = move_config.jump_velocity
+		state_machine.set_state(MovementStateMachine.State.AIR)
+
+	func _execute_slide_jump() -> void:
+		_jump_buffer_timer = 0.0
+		_coyote_timer = 0.0
+		_wants_crouch = false
+		_slide_cooldown_timer = move_config.slide_cooldown
+		floor_snap_length = 0.0
+
+		var horiz := Vector3(velocity.x, 0.0, velocity.z)
+		var preserved := maxf(horiz.length() * move_config.slide_jump_speed_preserve, move_config.sprint_speed)
+		preserved = minf(preserved, move_config.slide_max_speed)
+		if horiz.length_squared() > 0.01:
+			horiz = horiz.normalized() * preserved
+			velocity.x = horiz.x
+			velocity.z = horiz.z
+
+		velocity.y = move_config.jump_velocity * 1.04
+		state_machine.set_state(MovementStateMachine.State.AIR)
+
+	func _try_mantle(grounded: bool) -> bool:
+		if move_input.y < 0.30:
+			return false
+		if grounded and _jump_buffer_timer <= 0.0:
+			return false
+		if not grounded and velocity.y > 4.5:
+			return false
+
+		var space := get_world_3d().direct_space_state
+		var forward := -global_transform.basis.z
+		forward.y = 0.0
+		forward = forward.normalized()
+
+		var wall_hit: Dictionary = {}
+		for check_h: float in [0.75, 1.15, 0.48]:
+			var from: Vector3 = global_position + Vector3.UP * check_h
+			var to: Vector3 = from + forward * move_config.mantle_reach
+			var query := PhysicsRayQueryParameters3D.create(from, to, collision_mask, [get_rid()])
+			var hit := space.intersect_ray(query)
+			if not hit.is_empty() and hit.normal.y < 0.35:
+				wall_hit = hit
+				break
+
+		if wall_hit.is_empty():
+			return false
+
+		var wall_normal_horiz := Vector3(wall_hit.normal.x, 0.0, wall_hit.normal.z).normalized()
+		var probe_xz: Vector3 = Vector3(wall_hit.position.x, global_position.y, wall_hit.position.z) - wall_normal_horiz * 0.42
+		var down_from := probe_xz + Vector3.UP * (move_config.mantle_max_height + 0.35)
+		var down_to := probe_xz + Vector3.UP * (move_config.mantle_min_height - 0.15)
+		var down_query := PhysicsRayQueryParameters3D.create(down_from, down_to, collision_mask, [get_rid()])
+		var top_hit := space.intersect_ray(down_query)
+		if top_hit.is_empty() or top_hit.normal.y < 0.72:
+			return false
+
+		var ledge_height: float = top_hit.position.y - global_position.y
+		if ledge_height < move_config.mantle_min_height or ledge_height > move_config.mantle_max_height:
+			return false
+
+		var clearance_shape := CapsuleShape3D.new()
+		clearance_shape.radius = move_config.capsule_radius * 0.9
+		clearance_shape.height = move_config.stand_height * 0.92
+		var shape_query := PhysicsShapeQueryParameters3D.new()
+		shape_query.shape = clearance_shape
+		shape_query.collision_mask = collision_mask
+		shape_query.exclude = [get_rid()]
+		shape_query.transform = Transform3D(Basis.IDENTITY, top_hit.position + Vector3.UP * (move_config.stand_height * 0.52))
+		if not space.intersect_shape(shape_query, 1).is_empty():
+			return false
+
+		_jump_buffer_timer = 0.0
+		_coyote_timer = 0.0
+		_wants_crouch = false
+		_lean_dir = 0
+		_mantle_timer = 0.0
+		_mantle_start = global_position
+		_mantle_end = top_hit.position + Vector3.UP * 0.03
+		_mantle_mid = Vector3(
+			lerpf(_mantle_start.x, _mantle_end.x, 0.22),
+			_mantle_end.y + 0.14,
+			lerpf(_mantle_start.z, _mantle_end.z, 0.22)
+		)
+		velocity = Vector3.ZERO
+		state_machine.set_state(MovementStateMachine.State.MANTLE)
+		camera_feel.apply_mantle_impulse()
+		return true
+
+	func _process_mantle(delta: float) -> void:
+		_mantle_timer += delta
+		var t := clampf(_mantle_timer / move_config.mantle_duration, 0.0, 1.0)
+		var eased := 1.0 - pow(1.0 - t, 2.2)
+
+		var a := _mantle_start.lerp(_mantle_mid, eased)
+		var b := _mantle_mid.lerp(_mantle_end, eased)
+		global_position = a.lerp(b, eased)
+
+		if t >= 1.0:
+			global_position = _mantle_end
+			var forward := -global_transform.basis.z
+			forward.y = 0.0
+			forward = forward.normalized()
+			velocity = forward * move_config.mantle_exit_speed
+			state_machine.set_state(MovementStateMachine.State.WALK)
+
+	func _can_stand_up() -> bool:
+		if _current_capsule_height >= move_config.stand_height - 0.08:
+			return true
+		var space := get_world_3d().direct_space_state
+		var check_shape := SphereShape3D.new()
+		check_shape.radius = move_config.capsule_radius * 0.92
+		var query := PhysicsShapeQueryParameters3D.new()
+		query.shape = check_shape
+		query.collision_mask = collision_mask
+		query.exclude = [get_rid()]
+		var head_center := global_position + Vector3.UP * (move_config.stand_height - move_config.capsule_radius - 0.02)
+		query.transform = Transform3D(Basis.IDENTITY, head_center)
+		return space.intersect_shape(query, 1).is_empty()
+
+	func _update_collider_and_eye(delta: float, crouched: bool) -> void:
+		var target_h := move_config.crouch_height if crouched else move_config.stand_height
+		var target_eye := move_config.crouch_eye_height if crouched else move_config.stand_eye_height
+
+		var rate := 1.0 - exp(-move_config.crouch_transition_speed * delta)
+		_current_capsule_height = lerpf(_current_capsule_height, target_h, rate)
+		_current_eye_height = lerpf(_current_eye_height, target_eye, rate)
+
+		capsule_shape.height = _current_capsule_height
+		collision_shape.position.y = _current_capsule_height * 0.5
+		camera_pivot.position.y = _current_eye_height
+
+	func _compute_wall_lean_limit() -> float:
+		if _lean_dir == 0:
+			return move_config.lean_offset
+		var space := get_world_3d().direct_space_state
+		var right := global_transform.basis.x
+		var start := camera_pivot.global_position
+		var finish := start + right * float(_lean_dir) * (move_config.lean_offset + 0.16)
+		var query := PhysicsRayQueryParameters3D.create(start, finish, collision_mask, [get_rid()])
+		var hit := space.intersect_ray(query)
+		if hit.is_empty():
+			return move_config.lean_offset
+		var dist := start.distance_to(hit.position) - 0.16
+		return clampf(dist, 0.0, move_config.lean_offset)
+
+	func _update_camera_feel(delta: float) -> void:
+		var horiz := Vector3(velocity.x, 0.0, velocity.z)
+		var forward := -global_transform.basis.z
+		var right := global_transform.basis.x
+		forward.y = 0.0
+		right.y = 0.0
+		var local_vel := Vector2(horiz.dot(right.normalized()), horiz.dot(forward.normalized()))
+		var wall_limit := _compute_wall_lean_limit()
+		camera_feel.update_feel(
+			delta,
+			state_machine.current_state,
+			local_vel,
+			horiz.length(),
+			is_ads_held,
+			_lean_dir,
+			_slide_tilt_sign,
+			wall_limit
+		)
+
+
+# ==============================================================================
+# HUD & MULTI-TOUCH CONTROLS
+# ==============================================================================
+
+class HUDLayoutStore extends RefCounted:
+	const SAVE_PATH := "user://hud_layout.json"
+
+	static func get_defaults() -> Dictionary:
+		return {
+			"fire": {"x": 0.86, "y": 0.68, "scale": 1.18},
+			"ads": {"x": 0.92, "y": 0.45, "scale": 0.96},
+			"jump": {"x": 0.74, "y": 0.76, "scale": 0.95},
+			"crouch": {"x": 0.75, "y": 0.56, "scale": 0.95},
+			"reload": {"x": 0.85, "y": 0.30, "scale": 0.85},
+			"inspect": {"x": 0.74, "y": 0.25, "scale": 0.82},
+			"swap": {"x": 0.63, "y": 0.84, "scale": 0.88},
+			"lean_l": {"x": 0.11, "y": 0.34, "scale": 0.82},
+			"lean_r": {"x": 0.21, "y": 0.34, "scale": 0.82},
+		}
+
+	static func load_layout() -> Dictionary:
+		var layout := get_defaults()
+		if not FileAccess.file_exists(SAVE_PATH):
+			return layout
+
+		var file := FileAccess.open(SAVE_PATH, FileAccess.READ)
+		if file == null:
+			return layout
+
+		var parsed: Variant = JSON.parse_string(file.get_as_text())
+		if parsed is Dictionary:
+			for key in layout.keys():
+				if parsed.has(key) and parsed[key] is Dictionary:
+					var entry: Dictionary = parsed[key]
+					layout[key]["x"] = clampf(float(entry.get("x", layout[key]["x"])), 0.05, 0.95)
+					layout[key]["y"] = clampf(float(entry.get("y", layout[key]["y"])), 0.10, 0.92)
+					layout[key]["scale"] = clampf(float(entry.get("scale", layout[key]["scale"])), 0.65, 1.55)
+		return layout
+
+	static func save_layout(layout: Dictionary) -> void:
+		var file := FileAccess.open(SAVE_PATH, FileAccess.WRITE)
+		if file != null:
+			file.store_string(JSON.stringify(layout, "\t"))
+
+
+class VirtualJoystick extends Control:
+	var config: ControlsConfig
+	var active_finger: int = -1
+
+	var output_vector: Vector2 = Vector2.ZERO
+	var is_sprint: bool = false
+	var is_tac_sprint: bool = false
+
+	var _anchor_pos: Vector2 = Vector2.ZERO
+	var _knob_pos: Vector2 = Vector2.ZERO
+	var _rest_pos: Vector2 = Vector2(180.0, 520.0)
+
+	var _last_forward_peak_time: float = -10.0
+	var _armed_for_tac_sprint: bool = false
+	var _was_above_sprint_threshold: bool = false
+
+	func setup(p_config: ControlsConfig, rest_position: Vector2) -> void:
+		config = p_config
+		_rest_pos = rest_position
+		_anchor_pos = rest_position
+		_knob_pos = rest_position
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+		set_anchors_preset(Control.PRESET_FULL_RECT)
+
+	func set_rest_position(pos: Vector2) -> void:
+		_rest_pos = pos
+		if active_finger == -1:
+			_anchor_pos = pos
+			_knob_pos = pos
+			queue_redraw()
+
+	func begin_touch(finger_index: int, pos: Vector2) -> void:
+		active_finger = finger_index
+		_anchor_pos = pos
+		_knob_pos = pos
+		_update_stick(pos)
+
+	func drag_touch(pos: Vector2) -> void:
+		if active_finger == -1:
+			return
+		_update_stick(pos)
+
+	func end_touch() -> void:
+		active_finger = -1
+		_anchor_pos = _rest_pos
+		_knob_pos = _rest_pos
+		output_vector = Vector2.ZERO
+		is_sprint = false
+		is_tac_sprint = false
+		if _was_above_sprint_threshold:
+			_last_forward_peak_time = Time.get_ticks_msec() * 0.001
+			_armed_for_tac_sprint = true
+			_was_above_sprint_threshold = false
+		queue_redraw()
+
+	func _update_stick(pos: Vector2) -> void:
+		var delta := pos - _anchor_pos
+		var radius := config.joystick_outer_radius
+		if delta.length() > radius:
+			delta = delta.normalized() * radius
+		_knob_pos = _anchor_pos + delta
+
+		var norm := delta / radius
+		var mag := norm.length()
+		if mag < config.joystick_deadzone:
+			output_vector = Vector2.ZERO
+		else:
+			var remapped := (mag - config.joystick_deadzone) / (1.0 - config.joystick_deadzone)
+			var dir := norm.normalized()
+			output_vector = Vector2(dir.x, -dir.y) * clampf(remapped, 0.0, 1.0)
+
+		var now := Time.get_ticks_msec() * 0.001
+		var forward_push := output_vector.y
+
+		if forward_push >= config.joystick_sprint_threshold:
+			if not _was_above_sprint_threshold:
+				if _armed_for_tac_sprint and (now - _last_forward_peak_time) <= config.joystick_double_tap_window:
+					is_tac_sprint = true
+				_armed_for_tac_sprint = false
+			_was_above_sprint_threshold = true
+			is_sprint = true
+		else:
+			if _was_above_sprint_threshold and forward_push <= config.joystick_tac_reset_threshold:
+				_last_forward_peak_time = now
+				_armed_for_tac_sprint = true
+				_was_above_sprint_threshold = false
+
+			if forward_push < 0.65:
+				is_sprint = false
+				is_tac_sprint = false
+
+		queue_redraw()
+
+	func _draw() -> void:
+		if config == null:
+			return
+		var r := config.joystick_outer_radius
+		var knob_r := config.joystick_knob_radius
+		var alpha := 0.72 if active_finger != -1 else 0.34
+
+		draw_circle(_anchor_pos, r, Color(0.06, 0.08, 0.10, alpha * 0.45))
+		draw_arc(_anchor_pos, r, 0.0, TAU, 40, Color(0.75, 0.85, 0.95, alpha), 2.0, true)
+
+		var sprint_color := Color(1.0, 0.72, 0.24, 0.92) if is_tac_sprint else (Color(0.35, 0.92, 0.62, 0.85) if is_sprint else Color(0.8, 0.85, 0.9, alpha * 0.65))
+		draw_arc(_anchor_pos, r * config.joystick_sprint_threshold, -PI * 0.8, -PI * 0.2, 20, sprint_color, 3.0 if is_sprint else 1.5, true)
+
+		var knob_col := Color(0.95, 0.72, 0.30, 0.85) if is_tac_sprint else Color(0.88, 0.92, 0.98, alpha + 0.18)
+		draw_circle(_knob_pos, knob_r, knob_col)
+		draw_arc(_knob_pos, knob_r, 0.0, TAU, 28, Color(0.1, 0.12, 0.15, 0.75), 2.0, true)
+
+
+class TouchActionButton extends Control:
+	signal button_pressed(action_id: String)
+	signal button_released(action_id: String)
+
+	var action_id: String = ""
+	var label_text: String = ""
+	var base_size: Vector2 = Vector2(94.0, 94.0)
+	var accent_color: Color = Color(0.92, 0.65, 0.25, 1.0)
+
+	var active_finger: int = -1
+	var is_pressed_state: bool = false
+	var is_toggled_on: bool = false
+	var edit_mode: bool = false
+	var is_selected_in_editor: bool = false
+	var normalized_pos: Vector2 = Vector2(0.8, 0.7)
+	var button_scale: float = 1.0
+
+	func setup(p_id: String, p_label: String, p_base_size: Vector2, p_accent: Color) -> void:
+		action_id = p_id
+		label_text = p_label
+		base_size = p_base_size
+		accent_color = p_accent
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+		apply_layout(normalized_pos, button_scale, get_viewport_rect().size)
+
+	func apply_layout(norm_pos: Vector2, p_scale: float, viewport_size: Vector2) -> void:
+		normalized_pos = Vector2(clampf(norm_pos.x, 0.05, 0.95), clampf(norm_pos.y, 0.08, 0.92))
+		button_scale = clampf(p_scale, 0.65, 1.55)
+		size = base_size * button_scale
+		var center := Vector2(normalized_pos.x * viewport_size.x, normalized_pos.y * viewport_size.y)
+		position = center - size * 0.5
+		queue_redraw()
+
+	func set_pressed_finger(finger_index: int) -> void:
+		active_finger = finger_index
+		if not is_pressed_state:
+			is_pressed_state = true
+			button_pressed.emit(action_id)
+			queue_redraw()
+
+	func release_finger() -> void:
+		active_finger = -1
+		if is_pressed_state:
+			is_pressed_state = false
+			button_released.emit(action_id)
+			queue_redraw()
+
+	func set_toggled(toggled: bool) -> void:
+		is_toggled_on = toggled
+		queue_redraw()
+
+	func _draw() -> void:
+		var center := size * 0.5
+		var radius := minf(size.x, size.y) * 0.46
+
+		var fill := Color(0.08, 0.10, 0.13, 0.58)
+		var border := Color(0.82, 0.87, 0.94, 0.52)
+
+		if is_pressed_state:
+			fill = Color(accent_color.r, accent_color.g, accent_color.b, 0.55)
+			border = accent_color
+		elif is_toggled_on:
+			fill = Color(accent_color.r, accent_color.g, accent_color.b, 0.32)
+			border = accent_color
+
+		if edit_mode:
+			border = Color(0.25, 0.95, 0.85, 0.95) if is_selected_in_editor else Color(0.95, 0.85, 0.30, 0.78)
+
+		draw_circle(center, radius, fill)
+		draw_arc(center, radius, 0.0, TAU, 36, border, 3.0 if (is_pressed_state or is_selected_in_editor) else 2.0, true)
+
+		var font := ThemeDB.fallback_font
+		var font_size := int(round(16.0 * button_scale))
+		var text_pos := Vector2(0.0, size.y * 0.5 + float(font_size) * 0.35)
+		draw_string(font, text_pos, label_text, HORIZONTAL_ALIGNMENT_CENTER, size.x, font_size, Color(0.96, 0.97, 0.99, 0.94))
+
+
+class TouchHUD extends CanvasLayer:
+	signal fire_state_changed(pressed: bool)
+	signal reload_requested()
+	signal inspect_tapped()
+	signal inspect_held()
+	signal swap_requested()
+
+	var player: PlayerController
+	var controls_config: ControlsConfig
+
+	var _joystick: VirtualJoystick
+	var _buttons: Dictionary = {}
+	var _layout_data: Dictionary = {}
+
+	var _look_finger: int = -1
+	var _inspect_press_time: float = -1.0
+	var _inspect_hold_fired: bool = false
+
+	var _edit_mode: bool = false
+	var _selected_button_id: String = "fire"
+	var _editor_drag_finger: int = -1
+	var _editor_drag_offset: Vector2 = Vector2.ZERO
+
+	var _crosshair: Control
+	var _crosshair_spread: float = 10.0
+	var _debug_label: Label
+	var _settings_panel: PanelContainer
+	var _edit_toolbar: PanelContainer
+	var _size_slider: HSlider
+	var _selected_label: Label
+
+	func setup(p_player: PlayerController, p_ctrl_config: ControlsConfig) -> void:
+		player = p_player
+		controls_config = p_ctrl_config
+		layer = 10
+		_layout_data = HUDLayoutStore.load_layout()
+
+		_build_joystick()
+		_build_action_buttons()
+		_build_crosshair()
+		_build_debug_and_top_bar()
+		_build_settings_panel()
+		_build_edit_toolbar()
+
+		get_viewport().size_changed.connect(_on_viewport_resized)
+		_on_viewport_resized()
+
+	func _build_joystick() -> void:
+		_joystick = VirtualJoystick.new()
+		_joystick.name = "VirtualJoystick"
+		add_child(_joystick)
+		var vp := get_viewport().get_visible_rect().size
+		_joystick.setup(controls_config, Vector2(vp.x * 0.14, vp.y * 0.72))
+
+	func _build_action_buttons() -> void:
+		var defs := [
+			["fire", "FIRE", Vector2(104, 104), Color(0.95, 0.42, 0.25)],
+			["ads", "ADS", Vector2(84, 84), Color(0.35, 0.78, 0.98)],
+			["jump", "JUMP", Vector2(88, 88), Color(0.35, 0.92, 0.62)],
+			["crouch", "SLIDE", Vector2(88, 88), Color(0.95, 0.75, 0.25)],
+			["reload", "RLD", Vector2(76, 76), Color(0.75, 0.84, 0.96)],
+			["inspect", "INSP", Vector2(76, 76), Color(0.85, 0.62, 0.98)],
+			["swap", "SWAP", Vector2(78, 78), Color(0.75, 0.84, 0.96)],
+			["lean_l", "< Q", Vector2(72, 72), Color(0.45, 0.85, 0.95)],
+			["lean_r", "E >", Vector2(72, 72), Color(0.45, 0.85, 0.95)],
+		]
+		for d in defs:
+			var id: String = d[0]
+			var btn := TouchActionButton.new()
+			btn.name = "Btn_" + id
+			add_child(btn)
+			btn.setup(id, d[1], d[2], d[3])
+			btn.button_pressed.connect(_on_action_pressed)
+			btn.button_released.connect(_on_action_released)
+			_buttons[id] = btn
+
+	func _build_crosshair() -> void:
+		_crosshair = Control.new()
+		_crosshair.name = "Crosshair"
+		_crosshair.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_crosshair.set_anchors_preset(Control.PRESET_FULL_RECT)
+		_crosshair.draw.connect(_draw_crosshair)
+		add_child(_crosshair)
+
+	func _draw_crosshair() -> void:
+		var c := _crosshair.size * 0.5
+		var gap := _crosshair_spread
+		var line_len := 8.0
+		var col := Color(0.96, 0.98, 1.0, 0.88)
+		_crosshair.draw_circle(c, 1.8, col)
+		if not player.is_ads_held:
+			_crosshair.draw_line(c + Vector2(-gap - line_len, 0), c + Vector2(-gap, 0), col, 2.0)
+			_crosshair.draw_line(c + Vector2(gap, 0), c + Vector2(gap + line_len, 0), col, 2.0)
+			_crosshair.draw_line(c + Vector2(0, -gap - line_len), c + Vector2(0, -gap), col, 2.0)
+			_crosshair.draw_line(c + Vector2(0, gap), c + Vector2(0, gap + line_len), col, 2.0)
+
+	func _build_debug_and_top_bar() -> void:
+		var top_hbox := HBoxContainer.new()
+		top_hbox.name = "TopBar"
+		top_hbox.position = Vector2(18.0, 14.0)
+		top_hbox.add_theme_constant_override("separation", 12)
+		add_child(top_hbox)
+
+		var menu_btn := Button.new()
+		menu_btn.text = "MENU / HUD"
+		menu_btn.custom_minimum_size = Vector2(130, 44)
+		menu_btn.pressed.connect(_toggle_settings_panel)
+		top_hbox.add_child(menu_btn)
+
+		_debug_label = Label.new()
+		_debug_label.name = "DebugOverlay"
+		_debug_label.add_theme_font_size_override("font_size", 16)
+		_debug_label.add_theme_color_override("font_outline_color", Color.BLACK)
+		_debug_label.add_theme_constant_override("outline_size", 3)
+		top_hbox.add_child(_debug_label)
+
+	func _build_settings_panel() -> void:
+		_settings_panel = PanelContainer.new()
+		_settings_panel.name = "SettingsPanel"
+		_settings_panel.visible = false
+		_settings_panel.custom_minimum_size = Vector2(440, 0)
+		_settings_panel.set_anchors_preset(Control.PRESET_CENTER)
+		add_child(_settings_panel)
+
+		var vbox := VBoxContainer.new()
+		vbox.add_theme_constant_override("separation", 12)
+		_settings_panel.add_child(vbox)
+
+		var title := Label.new()
+		title.text = "RIFTLINE SETTINGS"
+		title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		title.add_theme_font_size_override("font_size", 20)
+		vbox.add_child(title)
+
+		var sens_label := Label.new()
+		sens_label.text = "Look Sensitivity: %.2f" % controls_config.look_sensitivity
+		vbox.add_child(sens_label)
+		var sens_slider := HSlider.new()
+		sens_slider.min_value = 0.08
+		sens_slider.max_value = 0.70
+		sens_slider.step = 0.01
+		sens_slider.value = controls_config.look_sensitivity
+		sens_slider.custom_minimum_size = Vector2(0, 36)
+		sens_slider.value_changed.connect(func(v: float) -> void:
+			controls_config.look_sensitivity = v
+			sens_label.text = "Look Sensitivity: %.2f" % v
+		)
+		vbox.add_child(sens_slider)
+
+		var fov_label := Label.new()
+		fov_label.text = "Base FOV: %d" % int(player.cam_config.base_fov)
+		vbox.add_child(fov_label)
+		var fov_slider := HSlider.new()
+		fov_slider.min_value = 65.0
+		fov_slider.max_value = 100.0
+		fov_slider.step = 1.0
+		fov_slider.value = player.cam_config.base_fov
+		fov_slider.custom_minimum_size = Vector2(0, 36)
+		fov_slider.value_changed.connect(func(v: float) -> void:
+			player.camera_feel.set_base_fov(v)
+			fov_label.text = "Base FOV: %d" % int(v)
+		)
+		vbox.add_child(fov_slider)
+
+		var gyro_check := CheckButton.new()
+		gyro_check.text = "Gyroscope Aiming"
+		gyro_check.button_pressed = controls_config.gyro_enabled
+		gyro_check.custom_minimum_size = Vector2(0, 40)
+		gyro_check.toggled.connect(func(on: bool) -> void:
+			controls_config.gyro_enabled = on
+		)
+		vbox.add_child(gyro_check)
+
+		var gyro_label := Label.new()
+		gyro_label.text = "Gyro Sensitivity: %.2f" % controls_config.gyro_sensitivity
+		vbox.add_child(gyro_label)
+		var gyro_slider := HSlider.new()
+		gyro_slider.min_value = 0.30
+		gyro_slider.max_value = 3.00
+		gyro_slider.step = 0.05
+		gyro_slider.value = controls_config.gyro_sensitivity
+		gyro_slider.custom_minimum_size = Vector2(0, 36)
+		gyro_slider.value_changed.connect(func(v: float) -> void:
+			controls_config.gyro_sensitivity = v
+			gyro_label.text = "Gyro Sensitivity: %.2f" % v
+		)
+		vbox.add_child(gyro_slider)
+
+		var hbox := HBoxContainer.new()
+		hbox.add_theme_constant_override("separation", 10)
+		vbox.add_child(hbox)
+
+		var edit_hud_btn := Button.new()
+		edit_hud_btn.text = "Edit HUD Layout"
+		edit_hud_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		edit_hud_btn.custom_minimum_size = Vector2(0, 46)
+		edit_hud_btn.pressed.connect(func() -> void:
+			_settings_panel.visible = false
+			_set_edit_mode(true)
+		)
+		hbox.add_child(edit_hud_btn)
+
+		var close_btn := Button.new()
+		close_btn.text = "Resume"
+		close_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		close_btn.custom_minimum_size = Vector2(0, 46)
+		close_btn.pressed.connect(func() -> void:
+			_settings_panel.visible = false
+		)
+		hbox.add_child(close_btn)
+
+	func _build_edit_toolbar() -> void:
+		_edit_toolbar = PanelContainer.new()
+		_edit_toolbar.name = "HUDEditToolbar"
+		_edit_toolbar.visible = false
+		_edit_toolbar.set_anchors_preset(Control.PRESET_TOP_WIDE)
+		_edit_toolbar.offset_left = 220.0
+		_edit_toolbar.offset_right = -220.0
+		_edit_toolbar.offset_top = 12.0
+		add_child(_edit_toolbar)
+
+		var hbox := HBoxContainer.new()
+		hbox.add_theme_constant_override("separation", 12)
+		_edit_toolbar.add_child(hbox)
+
+		_selected_label = Label.new()
+		_selected_label.text = "Btn: FIRE"
+		hbox.add_child(_selected_label)
+
+		_size_slider = HSlider.new()
+		_size_slider.min_value = 0.65
+		_size_slider.max_value = 1.55
+		_size_slider.step = 0.02
+		_size_slider.custom_minimum_size = Vector2(180, 36)
+		_size_slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_size_slider.value_changed.connect(_on_editor_size_changed)
+		hbox.add_child(_size_slider)
+
+		var reset_btn := Button.new()
+		reset_btn.text = "Reset"
+		reset_btn.custom_minimum_size = Vector2(80, 42)
+		reset_btn.pressed.connect(_on_editor_reset)
+		hbox.add_child(reset_btn)
+
+		var save_btn := Button.new()
+		save_btn.text = "Save & Exit"
+		save_btn.custom_minimum_size = Vector2(115, 42)
+		save_btn.pressed.connect(_on_editor_save_and_exit)
+		hbox.add_child(save_btn)
+
+	func _toggle_settings_panel() -> void:
+		if _edit_mode:
+			return
+		_settings_panel.visible = not _settings_panel.visible
+		if _settings_panel.visible:
+			_settings_panel.position = (get_viewport().get_visible_rect().size - _settings_panel.size) * 0.5
+
+	func _set_edit_mode(enabled: bool) -> void:
+		_edit_mode = enabled
+		_edit_toolbar.visible = enabled
+		for id in _buttons.keys():
+			var btn: TouchActionButton = _buttons[id]
+			btn.edit_mode = enabled
+			btn.is_selected_in_editor = (id == _selected_button_id)
+			btn.release_finger()
+			btn.queue_redraw()
+		if enabled:
+			_select_editor_button(_selected_button_id)
+
+	func _select_editor_button(id: String) -> void:
+		_selected_button_id = id
+		for k in _buttons.keys():
+			var b: TouchActionButton = _buttons[k]
+			b.is_selected_in_editor = (k == id)
+			b.queue_redraw()
+		var sel: TouchActionButton = _buttons[id]
+		_selected_label.text = "Btn: " + sel.label_text
+		_size_slider.set_value_no_signal(sel.button_scale)
+
+	func _on_editor_size_changed(val: float) -> void:
+		if not _buttons.has(_selected_button_id):
+			return
+		var btn: TouchActionButton = _buttons[_selected_button_id]
+		btn.apply_layout(btn.normalized_pos, val, get_viewport().get_visible_rect().size)
+		_layout_data[_selected_button_id]["scale"] = val
+
+	func _on_editor_reset() -> void:
+		_layout_data = HUDLayoutStore.get_defaults()
+		_on_viewport_resized()
+		_select_editor_button(_selected_button_id)
+
+	func _on_editor_save_and_exit() -> void:
+		HUDLayoutStore.save_layout(_layout_data)
+		_set_edit_mode(false)
+
+	func _on_viewport_resized() -> void:
+		var vp := get_viewport().get_visible_rect().size
+		if _joystick != null:
+			_joystick.set_rest_position(Vector2(vp.x * 0.14, vp.y * 0.72))
+		for id in _buttons.keys():
+			var btn: TouchActionButton = _buttons[id]
+			var entry: Dictionary = _layout_data.get(id, {"x": 0.8, "y": 0.7, "scale": 1.0})
+			btn.apply_layout(Vector2(entry["x"], entry["y"]), entry["scale"], vp)
+		if _settings_panel != null and _settings_panel.visible:
+			_settings_panel.position = (vp - _settings_panel.size) * 0.5
+
+	func _input(event: InputEvent) -> void:
+		if _settings_panel.visible:
+			return
+
+		if _edit_mode:
+			_handle_editor_touch(event)
+			return
+
+		if event is InputEventScreenTouch:
+			_handle_touch_event(event as InputEventScreenTouch)
+		elif event is InputEventScreenDrag:
+			_handle_drag_event(event as InputEventScreenDrag)
+
+	func _handle_editor_touch(event: InputEvent) -> void:
+		var vp := get_viewport().get_visible_rect().size
+		if event is InputEventScreenTouch:
+			var touch := event as InputEventScreenTouch
+			if touch.pressed and _editor_drag_finger == -1:
+				if _edit_toolbar.get_global_rect().has_point(touch.position):
+					return
+				for id in _buttons.keys():
+					var btn: TouchActionButton = _buttons[id]
+					if btn.get_global_rect().has_point(touch.position):
+						_editor_drag_finger = touch.index
+						_select_editor_button(id)
+						var center := btn.position + btn.size * 0.5
+						_editor_drag_offset = center - touch.position
+						get_viewport().set_input_as_handled()
+						return
+			elif not touch.pressed and touch.index == _editor_drag_finger:
+				_editor_drag_finger = -1
+				get_viewport().set_input_as_handled()
+		elif event is InputEventScreenDrag:
+			var drag := event as InputEventScreenDrag
+			if drag.index == _editor_drag_finger and _buttons.has(_selected_button_id):
+				var btn: TouchActionButton = _buttons[_selected_button_id]
+				var new_center := drag.position + _editor_drag_offset
+				var norm := Vector2(new_center.x / maxf(1.0, vp.x), new_center.y / maxf(1.0, vp.y))
+				btn.apply_layout(norm, btn.button_scale, vp)
+				_layout_data[_selected_button_id]["x"] = btn.normalized_pos.x
+				_layout_data[_selected_button_id]["y"] = btn.normalized_pos.y
+				get_viewport().set_input_as_handled()
+
+	func _handle_touch_event(touch: InputEventScreenTouch) -> void:
+		var vp := get_viewport().get_visible_rect().size
+		if touch.pressed:
+			for id in _buttons.keys():
+				var btn: TouchActionButton = _buttons[id]
+				if btn.active_finger == -1 and btn.get_global_rect().has_point(touch.position):
+					btn.set_pressed_finger(touch.index)
+					return
+
+			if touch.position.x < 180.0 and touch.position.y < 75.0:
+				return
+
+			if touch.position.x < vp.x * 0.45 and _joystick.active_finger == -1:
+				_joystick.begin_touch(touch.index, touch.position)
+				return
+
+			if _look_finger == -1:
+				_look_finger = touch.index
+		else:
+			if touch.index == _joystick.active_finger:
+				_joystick.end_touch()
+				return
+			if touch.index == _look_finger:
+				_look_finger = -1
+				return
+			for id in _buttons.keys():
+				var btn: TouchActionButton = _buttons[id]
+				if btn.active_finger == touch.index:
+					btn.release_finger()
+					return
+
+	func _handle_drag_event(drag: InputEventScreenDrag) -> void:
+		if drag.index == _joystick.active_finger:
+			_joystick.drag_touch(drag.position)
+			return
+		if drag.index == _look_finger:
+			player.add_look_delta(drag.relative)
+			return
+		for id in ["fire", "ads"]:
+			var btn: TouchActionButton = _buttons[id]
+			if btn.active_finger == drag.index and _look_finger == -1:
+				player.add_look_delta(drag.relative)
+				return
+
+	func _on_action_pressed(action_id: String) -> void:
+		match action_id:
+			"jump":
+				player.request_jump()
+			"crouch":
+				player.request_crouch_or_slide()
+			"ads":
+				player.set_ads_held(true)
+			"lean_l":
+				player.toggle_lean(-1)
+			"lean_r":
+				player.toggle_lean(1)
+			"fire":
+				fire_state_changed.emit(true)
+				_crosshair_spread = 22.0
+			"reload":
+				reload_requested.emit()
+			"swap":
+				swap_requested.emit()
+			"inspect":
+				_inspect_press_time = Time.get_ticks_msec() * 0.001
+				_inspect_hold_fired = false
+
+	func _on_action_released(action_id: String) -> void:
+		match action_id:
+			"ads":
+				player.set_ads_held(false)
+			"fire":
+				fire_state_changed.emit(false)
+			"inspect":
+				if _inspect_press_time > 0.0 and not _inspect_hold_fired:
+					inspect_tapped.emit()
+				_inspect_press_time = -1.0
+
+	func _process(delta: float) -> void:
+		if player == null:
+			return
+
+		player.set_move_vector(_joystick.output_vector, _joystick.is_sprint, _joystick.is_tac_sprint)
+
+		if _inspect_press_time > 0.0 and not _inspect_hold_fired:
+			var elapsed := Time.get_ticks_msec() * 0.001 - _inspect_press_time
+			if elapsed >= controls_config.inspect_hold_threshold:
+				_inspect_hold_fired = true
+				inspect_held.emit()
+
+		var cur_state := player.state_machine.current_state
+		(_buttons["crouch"] as TouchActionButton).set_toggled(player.state_machine.is_crouched_state())
+		(_buttons["ads"] as TouchActionButton).set_toggled(player.is_ads_held)
+		(_buttons["lean_l"] as TouchActionButton).set_toggled(player._lean_dir == -1)
+		(_buttons["lean_r"] as TouchActionButton).set_toggled(player._lean_dir == 1)
+
+		var horiz_speed := Vector2(player.velocity.x, player.velocity.z).length()
+		var target_spread := 8.0 + horiz_speed * 1.45
+		if cur_state == MovementStateMachine.State.AIR:
+			target_spread += 10.0
+		elif cur_state == MovementStateMachine.State.CROUCH:
+			target_spread *= 0.72
+		_crosshair_spread = lerpf(_crosshair_spread, target_spread, 1.0 - exp(-12.0 * delta))
+		_crosshair.queue_redraw()
+
+		var fps := Engine.get_frames_per_second()
+		var state_str := player.state_machine.get_state_name(cur_state)
+		_debug_label.text = "FPS: %d  |  %.1f m/s  |  %s  |  Floor: %s" % [
+			fps,
+			horiz_speed,
+			state_str,
+			"YES" if player.is_on_floor() else "NO"
+		]
+
+
+# ==============================================================================
+# GREYBOX PORT MAP
+# ==============================================================================
+
+class GreyboxPortMap extends Node3D:
+	var _mat_ground: StandardMaterial3D
+	var _mat_container_a: StandardMaterial3D
+	var _mat_container_b: StandardMaterial3D
+	var _mat_concrete: StandardMaterial3D
+	var _mat_ramp: StandardMaterial3D
+	var _mat_accent: StandardMaterial3D
+
+	func _ready() -> void:
+		_create_materials()
+		_build_ground_and_perimeter()
+		_build_vault_parkour_course()
+		_build_shipping_containers()
+		_build_sloped_ramps()
+		_build_warehouse_with_pillars()
+		_build_dock_crane_and_range()
+		_build_inspect_booth()
+
+	func _make_grid_texture(base_col: Color, line_col: Color) -> ImageTexture:
+		var tex_size := 128
+		var img := Image.create(tex_size, tex_size, false, Image.FORMAT_RGBA8)
+		img.fill(base_col)
+		for i in range(tex_size):
+			img.set_pixel(i, 0, line_col)
+			img.set_pixel(i, 1, line_col)
+			img.set_pixel(0, i, line_col)
+			img.set_pixel(1, i, line_col)
+		return ImageTexture.create_from_image(img)
+
+	func _create_materials() -> void:
+		_mat_ground = StandardMaterial3D.new()
+		_mat_ground.albedo_texture = _make_grid_texture(Color(0.24, 0.25, 0.27), Color(0.32, 0.34, 0.37))
+		_mat_ground.uv1_triplanar = true
+		_mat_ground.uv1_scale = Vector3(0.5, 0.5, 0.5)
+		_mat_ground.roughness = 0.88
+
+		_mat_container_a = StandardMaterial3D.new()
+		_mat_container_a.albedo_texture = _make_grid_texture(Color(0.52, 0.23, 0.19), Color(0.40, 0.16, 0.13))
+		_mat_container_a.uv1_triplanar = true
+		_mat_container_a.roughness = 0.72
+
+		_mat_container_b = StandardMaterial3D.new()
+		_mat_container_b.albedo_texture = _make_grid_texture(Color(0.19, 0.34, 0.44), Color(0.14, 0.25, 0.33))
+		_mat_container_b.uv1_triplanar = true
+		_mat_container_b.roughness = 0.72
+
+		_mat_concrete = StandardMaterial3D.new()
+		_mat_concrete.albedo_texture = _make_grid_texture(Color(0.45, 0.46, 0.47), Color(0.35, 0.36, 0.37))
+		_mat_concrete.uv1_triplanar = true
+		_mat_concrete.roughness = 0.85
+
+		_mat_ramp = StandardMaterial3D.new()
+		_mat_ramp.albedo_texture = _make_grid_texture(Color(0.36, 0.42, 0.36), Color(0.50, 0.62, 0.45))
+		_mat_ramp.uv1_triplanar = true
+		_mat_ramp.roughness = 0.65
+
+		_mat_accent = StandardMaterial3D.new()
+		_mat_accent.albedo_texture = _make_grid_texture(Color(0.76, 0.56, 0.18), Color(0.55, 0.38, 0.10))
+		_mat_accent.uv1_triplanar = true
+		_mat_accent.roughness = 0.60
+
+	func _add_box(pos: Vector3, box_size: Vector3, mat: Material, rot_deg: Vector3 = Vector3.ZERO) -> StaticBody3D:
+		var body := StaticBody3D.new()
+		body.position = pos
+		body.rotation_degrees = rot_deg
+		add_child(body)
+
+		var mesh_inst := MeshInstance3D.new()
+		var box_mesh := BoxMesh.new()
+		box_mesh.size = box_size
+		mesh_inst.mesh = box_mesh
+		mesh_inst.material_override = mat
+		body.add_child(mesh_inst)
+
+		var col := CollisionShape3D.new()
+		var shape := BoxShape3D.new()
+		shape.size = box_size
+		col.shape = shape
+		body.add_child(col)
+		return body
+
+	func _build_ground_and_perimeter() -> void:
+		_add_box(Vector3(0.0, -0.5, 0.0), Vector3(110.0, 1.0, 110.0), _mat_ground)
+		_add_box(Vector3(0.0, 2.0, -55.0), Vector3(112.0, 4.0, 1.5), _mat_concrete)
+		_add_box(Vector3(0.0, 2.0, 55.0), Vector3(112.0, 4.0, 1.5), _mat_concrete)
+		_add_box(Vector3(-55.0, 2.0, 0.0), Vector3(1.5, 4.0, 110.0), _mat_concrete)
+		_add_box(Vector3(55.0, 2.0, 0.0), Vector3(1.5, 4.0, 110.0), _mat_concrete)
+
+	func _build_vault_parkour_course() -> void:
+		_add_box(Vector3(-3.0, 0.45, -6.0), Vector3(4.0, 0.90, 0.6), _mat_accent)
+		_add_box(Vector3(3.0, 0.65, -6.0), Vector3(4.0, 1.30, 0.6), _mat_accent)
+		_add_box(Vector3(0.0, 0.80, -10.5), Vector3(5.0, 1.60, 0.7), _mat_concrete)
+
+		_add_box(Vector3(-8.5, 1.75, -8.5), Vector3(4.5, 1.0, 4.0), _mat_concrete)
+		_add_box(Vector3(-10.5, 0.75, -8.5), Vector3(0.5, 1.5, 4.0), _mat_concrete)
+		_add_box(Vector3(-6.5, 0.75, -8.5), Vector3(0.5, 1.5, 4.0), _mat_concrete)
+
+	func _build_shipping_containers() -> void:
+		_add_box(Vector3(14.0, 1.25, -14.0), Vector3(2.5, 2.5, 6.2), _mat_container_a)
+		_add_box(Vector3(14.0, 3.75, -14.0), Vector3(2.5, 2.5, 6.2), _mat_container_b)
+		_add_box(Vector3(12.0, 0.55, -11.5), Vector3(1.5, 1.1, 1.5), _mat_accent)
+		_add_box(Vector3(14.0, 1.25, -8.5), Vector3(2.4, 2.5, 2.4), _mat_container_b)
+
+		_add_box(Vector3(-18.0, 1.25, -18.0), Vector3(6.2, 2.5, 2.5), _mat_container_b)
+		_add_box(Vector3(-22.0, 1.25, -23.0), Vector3(2.5, 2.5, 6.2), _mat_container_a)
+		_add_box(Vector3(-14.0, 1.25, -24.0), Vector3(2.5, 2.5, 6.2), _mat_container_b)
+		_add_box(Vector3(-18.0, 3.75, -22.5), Vector3(6.2, 2.5, 2.5), _mat_container_a)
+
+	func _build_sloped_ramps() -> void:
+		_add_box(Vector3(24.0, 2.2, 4.0), Vector3(8.0, 4.4, 8.0), _mat_concrete)
+		_add_box(Vector3(24.0, 1.9, -7.2), Vector3(5.5, 0.4, 15.0), _mat_ramp, Vector3(16.0, 0.0, 0.0))
+		_add_box(Vector3(19.0, 0.65, 6.5), Vector3(2.2, 1.3, 2.2), _mat_accent)
+		_add_box(Vector3(19.0, 1.35, 3.8), Vector3(2.2, 2.7, 2.2), _mat_accent)
+		_add_box(Vector3(19.0, 2.00, 1.0), Vector3(2.2, 4.0, 2.2), _mat_accent)
+
+		_add_box(Vector3(0.0, 1.6, -26.0), Vector3(7.0, 3.2, 6.0), _mat_concrete)
+		_add_box(Vector3(0.0, 1.4, -17.5), Vector3(5.0, 0.4, 12.0), _mat_ramp, Vector3(-15.0, 0.0, 0.0))
+
+	func _build_warehouse_with_pillars() -> void:
+		var wx := -34.0
+		var wz := 10.0
+		_add_box(Vector3(wx, 4.4, wz), Vector3(16.0, 0.5, 22.0), _mat_concrete)
+		_add_box(Vector3(wx - 7.75, 2.1, wz), Vector3(0.5, 4.2, 22.0), _mat_concrete)
+		_add_box(Vector3(wx, 2.1, wz + 10.75), Vector3(16.0, 4.2, 0.5), _mat_concrete)
+		for pz in [-6.0, 0.0, 6.0]:
+			_add_box(Vector3(wx + 2.5, 2.1, wz + pz), Vector3(0.9, 4.2, 0.9), _mat_accent)
+			_add_box(Vector3(wx - 2.5, 2.1, wz + pz), Vector3(0.9, 4.2, 0.9), _mat_accent)
+		_add_box(Vector3(wx + 9.5, 2.1, wz + 2.0), Vector3(3.2, 0.4, 16.0), _mat_ramp, Vector3(15.5, 0.0, 0.0))
+
+	func _build_dock_crane_and_range() -> void:
+		_add_box(Vector3(16.0, 0.6, 26.0), Vector3(0.5, 1.2, 24.0), _mat_concrete)
+		_add_box(Vector3(28.0, 0.6, 26.0), Vector3(0.5, 1.2, 24.0), _mat_concrete)
+		_add_box(Vector3(22.0, 1.8, 39.0), Vector3(12.5, 3.6, 1.0), _mat_container_a)
+		for dist in [20.0, 27.0, 34.0]:
+			_add_box(Vector3(19.5, 0.9, dist), Vector3(0.8, 1.8, 0.2), _mat_accent)
+			_add_box(Vector3(24.5, 0.9, dist), Vector3(0.8, 1.8, 0.2), _mat_accent)
+
+		_add_box(Vector3(-14.0, 7.0, -44.0), Vector3(1.2, 14.0, 1.2), _mat_container_a)
+		_add_box(Vector3(2.0, 7.0, -44.0), Vector3(1.2, 14.0, 1.2), _mat_container_a)
+		_add_box(Vector3(-6.0, 14.2, -44.0), Vector3(22.0, 1.4, 1.8), _mat_accent)
+
+	func _build_inspect_booth() -> void:
+		_add_box(Vector3(-12.0, 0.25, 14.0), Vector3(6.0, 0.5, 6.0), _mat_concrete)
+		_add_box(Vector3(-12.0, 1.9, 16.8), Vector3(6.0, 3.2, 0.4), _mat_container_b)
+		_add_box(Vector3(-12.0, 3.6, 14.0), Vector3(6.0, 0.3, 6.0), _mat_concrete)

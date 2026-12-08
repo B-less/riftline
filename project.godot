@@ -1,0 +1,18 @@
+; Engine configuration file.
+config_version=5
+
+[application]
+config/name="RIFTLINE"
+run/main_scene="res://main.tscn"
+config/features=PackedStringArray("4.5", "Mobile")
+
+[display]
+window/handheld/orientation=4
+window/stretch/mode="canvas_items"
+
+[input_devices]
+pointing/emulate_mouse_from_touch=true
+
+[rendering]
+renderer/rendering_method="mobile"
+textures/vram_compression/import_etc2_astc=true
