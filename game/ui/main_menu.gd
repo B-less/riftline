@@ -1,6 +1,7 @@
 extends CanvasLayer
-## Title / lobby screen: name, Practice vs bots, Host LAN game, Join LAN game.
-## The port slowly orbits behind the menu.
+## Main menu: profile card, PLAY / LOADOUT / MULTIPLAYER tabs, your soldier in
+## 3D in the middle, mode cards and a big START button. The port slowly orbits
+## behind it.
 
 signal practice_requested(difficulty: int, bots: int, ffa: bool)
 signal host_requested
@@ -13,54 +14,212 @@ signal primary_changed(gun: String)
 const Soldier := preload("res://game/actors/soldier.gd")
 const Models := preload("res://game/weapons/weapon_models.gd")
 const Catalog := preload("res://game/weapons/gun_catalog.gd")
+const UI := preload("res://game/ui/ui_theme.gd")
 
 const PROFILE := "user://profile.cfg"
+const MODES := {
+	"practice": ["PRACTICE", "You vs bots. Warm up, try guns, no score limit.", "TRAINING"],
+	"ffa": ["FREE-FOR-ALL", "Everyone vs everyone. First to 20 kills or most kills in 8 minutes.", "8 MIN"],
+	"br": ["BATTLE ROYALE", "12 players on Riftline Island. Loot, survive the zone, be the last team standing.", "12 PLAYERS"],
+}
 
 var discovery: Node
 var menu_cam: Camera3D
-var _name_edit: LineEdit
-var _diff: OptionButton
-var _ffa_btn: Button
-var _br_team: OptionButton
-var _bots: OptionButton
-var _ip_edit: LineEdit
-var _rooms_box: VBoxContainer
-var _status: Label
-var _orbit_t: float = 0.0
 var world: Node
 var outfit: String = "Woodland"
 var camo: String = "Factory"
 var primary: String = "ar"
-var _loadout: PanelContainer
+var xp: int = 0
+
+var _name_edit: LineEdit
+var _ip_edit: LineEdit
+var _rooms_box: VBoxContainer
+var _status: Label
+var _orbit_t: float = 0.0
+var _level_label: Label
+var _xp_bar: ProgressBar
+var _pages: Dictionary = {}
+var _tabs: Dictionary = {}
+var _mode: String = "br"
+var _mode_cards: Dictionary = {}
+var _difficulty: int = 1
+var _bots_idx: int = 1
+var _team_idx: int = 2
+var _lan_mode: String = "dm"
+var _bots_row: Control
+var _team_row: Control
+var _lan_team_row: Control
+var _start_btn: Button
+var _gun_label: Label
+var _rooms_label: Label
+
 var _preview_root: Node3D
 var _preview_soldier: Node3D
-var _preview_gun: Node3D
-var _preview_models: RefCounted
+var _preview_cam: Camera3D
 
 
 func _ready() -> void:
 	layer = 30
-	var bg := ColorRect.new()
-	bg.color = Color(0.02, 0.03, 0.05, 0.45)
-	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
-	bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(bg)
+	var root := Control.new()
+	root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.theme = UI.get_theme()
+	add_child(root)
+	_load_profile()
+	_build_backdrop(root)
+	_build_preview(root)
+	_build_profile_card(root)
+	_build_nav(root)
+	_build_play_page(root)
+	_build_loadout_page(root)
+	_build_lan_page(root)
+	_status = Label.new()
+	_status.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
+	_status.offset_left = 26.0
+	_status.offset_top = -44.0
+	_status.offset_right = 560.0
+	_status.offset_bottom = -14.0
+	_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_status.add_theme_color_override("font_color", Color(1.0, 0.55, 0.45))
+	root.add_child(_status)
+	_select_tab("play")
+	menu_cam = Camera3D.new()
+	menu_cam.fov = 60.0
+	menu_cam.far = 900.0
 
+
+# ------------------------------------------------------------------------------
+# Layout pieces
+# ------------------------------------------------------------------------------
+
+func _build_backdrop(root: Control) -> void:
+	for side in ["left", "right", "bottom"]:
+		var g := Gradient.new()
+		g.set_color(0, Color(0.02, 0.025, 0.035, 0.92))
+		g.set_color(1, Color(0.02, 0.025, 0.035, 0.0))
+		var gt := GradientTexture2D.new()
+		gt.gradient = g
+		gt.width = 64
+		gt.height = 64
+		var tr := TextureRect.new()
+		tr.texture = gt
+		tr.stretch_mode = TextureRect.STRETCH_SCALE
+		tr.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		match side:
+			"left":
+				tr.set_anchors_preset(Control.PRESET_LEFT_WIDE)
+				tr.offset_right = 520.0
+			"right":
+				gt.fill_from = Vector2(1, 0)
+				gt.fill_to = Vector2(0, 0)
+				tr.set_anchors_preset(Control.PRESET_RIGHT_WIDE)
+				tr.offset_left = -560.0
+			"bottom":
+				gt.fill_from = Vector2(0, 1)
+				gt.fill_to = Vector2(0, 0)
+				tr.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
+				tr.offset_top = -180.0
+		root.add_child(tr)
+	# Thin accent line across the top
+	var line := ColorRect.new()
+	line.color = UI.ACCENT
+	line.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	line.offset_bottom = 3.0
+	line.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(line)
+
+
+func _build_profile_card(root: Control) -> void:
+	var card := PanelContainer.new()
+	card.position = Vector2(22, 18)
+	card.custom_minimum_size = Vector2(340, 0)
+	card.add_theme_stylebox_override("panel", UI.box(Color(0.06, 0.07, 0.09, 0.88), 4, 0.0, Color(1, 1, 1, 0.08), 1))
+	root.add_child(card)
+	var h := HBoxContainer.new()
+	h.add_theme_constant_override("separation", 12)
+	card.add_child(h)
+	var av := PanelContainer.new()
+	av.custom_minimum_size = Vector2(56, 56)
+	av.add_theme_stylebox_override("panel", UI.box(UI.ACCENT, 4))
+	h.add_child(av)
+	var ini := UI.title("R", 34, Color(0.08, 0.06, 0.03))
+	ini.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	ini.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	av.add_child(ini)
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 2)
+	v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	h.add_child(v)
+	_name_edit = LineEdit.new()
+	_name_edit.placeholder_text = "TAP TO SET CALLSIGN"
+	_name_edit.max_length = 16
+	_name_edit.text = _saved_name
+	_name_edit.add_theme_stylebox_override("normal", StyleBoxEmpty.new())
+	_name_edit.add_theme_font_override("font", UI.bold)
+	_name_edit.add_theme_font_size_override("font_size", 24)
+	_name_edit.text_changed.connect(func(t: String) -> void:
+		ini.text = t.strip_edges().left(1).to_upper() if t.strip_edges() != "" else "R"
+		_save_profile()
+	)
+	ini.text = _saved_name.left(1).to_upper() if _saved_name != "" else "R"
+	v.add_child(_name_edit)
+	var lv := HBoxContainer.new()
+	v.add_child(lv)
+	_level_label = UI.title("", 15, UI.ACCENT_2)
+	lv.add_child(_level_label)
+	_xp_bar = ProgressBar.new()
+	_xp_bar.show_percentage = false
+	_xp_bar.custom_minimum_size = Vector2(150, 6)
+	_xp_bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_xp_bar.add_theme_stylebox_override("fill", UI.box(UI.ACCENT, 2))
+	_xp_bar.add_theme_stylebox_override("background", UI.box(Color(1, 1, 1, 0.12), 2))
+	lv.add_child(_xp_bar)
+	_update_level()
+
+
+func _build_nav(root: Control) -> void:
+	var nav := VBoxContainer.new()
+	nav.position = Vector2(22, 118)
+	nav.add_theme_constant_override("separation", 10)
+	root.add_child(nav)
+	for tab in [["play", "PLAY"], ["loadout", "LOADOUT"], ["lan", "MULTIPLAYER"]]:
+		var b := Button.new()
+		b.text = "  " + String(tab[1])
+		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		b.custom_minimum_size = Vector2(230, 56)
+		b.add_theme_font_size_override("font_size", 24)
+		var id: String = tab[0]
+		b.pressed.connect(func() -> void: _select_tab(id))
+		nav.add_child(b)
+		_tabs[id] = b
+	var hint := UI.title("v0.6  •  LAN + BOTS", 13, Color(0.5, 0.55, 0.6))
+	nav.add_child(hint)
+
+
+func _select_tab(id: String) -> void:
+	for k: String in _pages.keys():
+		(_pages[k] as Control).visible = k == id
+	for k: String in _tabs.keys():
+		var b: Button = _tabs[k]
+		if k == id:
+			b.add_theme_stylebox_override("normal", UI.box(Color(0.14, 0.12, 0.08, 0.95), 3, 0.18, UI.ACCENT, 2))
+			b.add_theme_color_override("font_color", UI.ACCENT_2)
+		else:
+			b.remove_theme_stylebox_override("normal")
+			b.remove_theme_color_override("font_color")
+	if id == "lan" and discovery != null:
+		_refresh_rooms()
+
+
+func _page(root: Control, id: String) -> VBoxContainer:
 	var panel := PanelContainer.new()
-	panel.set_anchors_preset(Control.PRESET_LEFT_WIDE)
-	panel.offset_left = 24.0
-	panel.offset_right = 24.0 + 470.0
+	panel.set_anchors_preset(Control.PRESET_RIGHT_WIDE)
+	panel.offset_left = -440.0
+	panel.offset_right = -20.0
 	panel.offset_top = 18.0
 	panel.offset_bottom = -18.0
-	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color(0.05, 0.06, 0.08, 0.82)
-	sb.set_corner_radius_all(10)
-	sb.content_margin_left = 22
-	sb.content_margin_right = 22
-	sb.content_margin_top = 16
-	sb.content_margin_bottom = 16
-	panel.add_theme_stylebox_override("panel", sb)
-	add_child(panel)
+	panel.add_theme_stylebox_override("panel", UI.box(Color(0.05, 0.06, 0.08, 0.86), 6, 0.0, Color(1, 1, 1, 0.06), 1))
+	root.add_child(panel)
 	var scroll := ScrollContainer.new()
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	panel.add_child(scroll)
@@ -68,229 +227,243 @@ func _ready() -> void:
 	v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	v.add_theme_constant_override("separation", 10)
 	scroll.add_child(v)
+	_pages[id] = panel
+	return v
 
-	var title := Label.new()
-	title.text = "RIFTLINE"
-	title.add_theme_font_size_override("font_size", 44)
-	title.add_theme_color_override("font_color", Color(1.0, 0.78, 0.35))
-	v.add_child(title)
-	var sub := Label.new()
-	sub.text = "Port District  •  LAN combat"
-	sub.add_theme_color_override("font_color", Color(0.75, 0.78, 0.82))
-	v.add_child(sub)
 
-	_name_edit = LineEdit.new()
-	_name_edit.placeholder_text = "Your name"
-	_name_edit.max_length = 16
-	_name_edit.custom_minimum_size = Vector2(0, 46)
-	_name_edit.text = _load_name()
-	_name_edit.text_changed.connect(func(_t: String) -> void: _save_name())
-	v.add_child(_label("CALLSIGN"))
-	v.add_child(_name_edit)
-	var lo := _button("LOADOUT  •  SKINS", Color(0.75, 0.55, 0.95))
-	lo.pressed.connect(_toggle_loadout)
-	v.add_child(lo)
+## Row of toggle buttons; returns the container.
+func _segments(labels: Array, selected: int, on_pick: Callable) -> HBoxContainer:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 6)
+	var group := ButtonGroup.new()
+	for i in labels.size():
+		var b := Button.new()
+		b.text = String(labels[i])
+		b.toggle_mode = true
+		b.button_group = group
+		b.button_pressed = i == selected
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b.custom_minimum_size = Vector2(0, 46)
+		var idx := i
+		b.pressed.connect(func() -> void: on_pick.call(idx))
+		row.add_child(b)
+	return row
 
-	v.add_child(_label("PLAY VS BOTS"))
-	var mrow := HBoxContainer.new()
-	mrow.add_theme_constant_override("separation", 8)
-	v.add_child(mrow)
-	_ffa_btn = _button("FREE-FOR-ALL", Color(0.95, 0.35, 0.3))
-	_ffa_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_ffa_btn.pressed.connect(func() -> void:
-		practice_requested.emit(_diff.selected, [3, 5, 7, 9][_bots.selected], true)
+
+func _build_play_page(root: Control) -> void:
+	var v := _page(root, "play")
+	v.add_child(UI.title("SELECT MODE", 16))
+	for id: String in ["br", "ffa", "practice"]:
+		var info: Array = MODES[id]
+		var card := Button.new()
+		card.toggle_mode = true
+		card.custom_minimum_size = Vector2(0, 92)
+		card.add_theme_stylebox_override("normal", UI.box(Color(0.1, 0.115, 0.14, 0.92), 4, 0.0, Color(1, 1, 1, 0.06), 1))
+		card.add_theme_stylebox_override("hover", UI.box(Color(0.13, 0.145, 0.17, 0.95), 4, 0.0, Color(1, 1, 1, 0.2), 1))
+		card.add_theme_stylebox_override("pressed", UI.box(Color(0.16, 0.12, 0.06, 0.95), 4, 0.0, UI.ACCENT, 2))
+		card.add_theme_stylebox_override("hover_pressed", UI.box(Color(0.16, 0.12, 0.06, 0.95), 4, 0.0, UI.ACCENT, 2))
+		var cv := VBoxContainer.new()
+		cv.set_anchors_preset(Control.PRESET_FULL_RECT)
+		cv.offset_left = 16.0
+		cv.offset_top = 10.0
+		cv.offset_right = -14.0
+		cv.add_theme_constant_override("separation", 0)
+		cv.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		card.add_child(cv)
+		var top := HBoxContainer.new()
+		top.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		cv.add_child(top)
+		var t := UI.title(String(info[0]), 26, UI.TEXT)
+		t.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		t.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		top.add_child(t)
+		var tag := UI.title(String(info[2]), 13, UI.ACCENT)
+		tag.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		top.add_child(tag)
+		var d := Label.new()
+		d.text = String(info[1])
+		d.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		d.add_theme_font_size_override("font_size", 15)
+		d.add_theme_color_override("font_color", UI.MUTED)
+		d.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		cv.add_child(d)
+		card.pressed.connect(func() -> void: _select_mode(id))
+		v.add_child(card)
+		_mode_cards[id] = card
+	v.add_child(UI.title("BOT DIFFICULTY", 15))
+	v.add_child(_segments(["EASY", "NORMAL", "HARD"], _difficulty, func(i: int) -> void: _difficulty = i))
+	_bots_row = VBoxContainer.new()
+	_bots_row.add_child(UI.title("BOTS", 15))
+	_bots_row.add_child(_segments(["2", "4", "6", "8"], _bots_idx, func(i: int) -> void: _bots_idx = i))
+	v.add_child(_bots_row)
+	_team_row = VBoxContainer.new()
+	_team_row.add_child(UI.title("SQUAD SIZE  (bots fill your team)", 15))
+	_team_row.add_child(_segments(["SOLO", "DUO", "SQUAD"], _team_idx, func(i: int) -> void: _team_idx = i))
+	v.add_child(_team_row)
+	var spacer := Control.new()
+	spacer.custom_minimum_size = Vector2(0, 6)
+	v.add_child(spacer)
+	_start_btn = UI.cta("START")
+	_start_btn.custom_minimum_size = Vector2(0, 74)
+	_start_btn.pressed.connect(_on_start)
+	v.add_child(_start_btn)
+	_select_mode(_mode)
+
+
+func _select_mode(id: String) -> void:
+	_mode = id
+	for k: String in _mode_cards.keys():
+		(_mode_cards[k] as Button).button_pressed = k == id
+	_bots_row.visible = id != "br"
+	_team_row.visible = id == "br"
+
+
+func _on_start() -> void:
+	match _mode:
+		"practice":
+			practice_requested.emit(_difficulty, [2, 4, 6, 8][_bots_idx], false)
+		"ffa":
+			practice_requested.emit(_difficulty, [3, 5, 7, 9][_bots_idx], true)
+		"br":
+			br_requested.emit(_difficulty, [1, 2, 4][_team_idx])
+
+
+func _build_loadout_page(root: Control) -> void:
+	var v := _page(root, "loadout")
+	v.add_child(UI.title("PRIMARY WEAPON", 16))
+	var pg := GridContainer.new()
+	pg.columns = 2
+	pg.add_theme_constant_override("h_separation", 8)
+	pg.add_theme_constant_override("v_separation", 8)
+	v.add_child(pg)
+	var group := ButtonGroup.new()
+	for gid: String in Catalog.PRIMARIES:
+		var gdef: Dictionary = Catalog.GUNS[gid]
+		var b := Button.new()
+		b.toggle_mode = true
+		b.button_group = group
+		b.button_pressed = gid == primary
+		b.text = "%s\n%s" % [String(gdef["name"]), String(gdef["class"]).to_upper()]
+		b.custom_minimum_size = Vector2(0, 62)
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b.add_theme_font_size_override("font_size", 17)
+		b.pressed.connect(func() -> void:
+			primary = gid
+			_save_profile()
+			_rebuild_preview()
+			primary_changed.emit(primary)
+		)
+		pg.add_child(b)
+	v.add_child(UI.title("OUTFIT", 16))
+	var og := GridContainer.new()
+	og.columns = 4
+	og.add_theme_constant_override("h_separation", 8)
+	og.add_theme_constant_override("v_separation", 8)
+	v.add_child(og)
+	for o: String in Soldier.OUTFITS.keys():
+		var oc: Color = (Soldier.OUTFITS[o] as Array)[0]
+		og.add_child(_swatch(o, oc, func() -> void:
+			outfit = o
+			_save_profile()
+			_rebuild_preview()
+			loadout_changed.emit(outfit, camo)
+		))
+	v.add_child(UI.title("WEAPON CAMO", 16))
+	var cg := GridContainer.new()
+	cg.columns = 4
+	cg.add_theme_constant_override("h_separation", 8)
+	cg.add_theme_constant_override("v_separation", 8)
+	v.add_child(cg)
+	for c: String in Models.CAMOS.keys():
+		var arr: Array = Models.CAMOS[c]
+		var cc: Color = arr[1] if c != "Dragon Gold" else Color(1.0, 0.75, 0.3)
+		cg.add_child(_swatch(c, cc, func() -> void:
+			camo = c
+			_save_profile()
+			loadout_changed.emit(outfit, camo)
+		))
+
+
+func _swatch(text: String, c: Color, on_press: Callable) -> Button:
+	var b := Button.new()
+	b.text = text
+	b.custom_minimum_size = Vector2(88, 56)
+	b.clip_text = true
+	b.add_theme_font_size_override("font_size", 14)
+	b.add_theme_stylebox_override("normal", UI.box(c, 4, 0.0, Color(1, 1, 1, 0.25), 1))
+	b.add_theme_stylebox_override("hover", UI.box(c, 4, 0.0, UI.ACCENT, 3))
+	b.add_theme_stylebox_override("pressed", UI.box(c, 4, 0.0, UI.ACCENT_2, 3))
+	var fc := Color.WHITE if c.get_luminance() < 0.55 else Color.BLACK
+	for k in ["font_color", "font_hover_color", "font_pressed_color"]:
+		b.add_theme_color_override(k, fc)
+	b.pressed.connect(on_press)
+	return b
+
+
+func _build_lan_page(root: Control) -> void:
+	var v := _page(root, "lan")
+	v.add_child(UI.title("HOST A GAME  (same Wi-Fi or hotspot)", 16))
+	v.add_child(_segments(["DEATHMATCH", "BATTLE ROYALE"], 0, func(i: int) -> void:
+		_lan_mode = "dm" if i == 0 else "br"
+		_lan_team_row.visible = _lan_mode == "br"
+	))
+	_lan_team_row = VBoxContainer.new()
+	_lan_team_row.add_child(UI.title("TEAMS", 15))
+	_lan_team_row.add_child(_segments(["SOLO", "DUO", "SQUAD"], _team_idx, func(i: int) -> void: _team_idx = i))
+	_lan_team_row.visible = false
+	v.add_child(_lan_team_row)
+	var host := UI.cta("HOST", Color(0.3, 0.8, 0.5))
+	host.custom_minimum_size = Vector2(0, 62)
+	host.pressed.connect(func() -> void:
+		if _lan_mode == "br":
+			host_br_requested.emit([1, 2, 4][_team_idx])
+		else:
+			host_requested.emit()
 	)
-	mrow.add_child(_ffa_btn)
-	var prow := HBoxContainer.new()
-	prow.add_theme_constant_override("separation", 8)
-	v.add_child(prow)
-	_diff = OptionButton.new()
-	for d in ["Easy", "Normal", "Hard"]:
-		_diff.add_item(d)
-	_diff.select(1)
-	_diff.custom_minimum_size = Vector2(130, 46)
-	prow.add_child(_diff)
-	_bots = OptionButton.new()
-	for n in [2, 4, 6, 8]:
-		_bots.add_item("%d bots" % n)
-	_bots.select(1)
-	_bots.custom_minimum_size = Vector2(120, 46)
-	prow.add_child(_bots)
-	var play := _button("PRACTICE", Color(0.95, 0.55, 0.2))
-	play.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	play.pressed.connect(func() -> void:
-		practice_requested.emit(_diff.selected, [2, 4, 6, 8][_bots.selected], false)
-	)
-	prow.add_child(play)
-
-	v.add_child(_label("BATTLE ROYALE  (12 players, last team standing)"))
-	var brow := HBoxContainer.new()
-	brow.add_theme_constant_override("separation", 8)
-	v.add_child(brow)
-	_br_team = OptionButton.new()
-	for t in ["Solo", "Duo", "Squad (4)"]:
-		_br_team.add_item(t)
-	_br_team.select(2)
-	_br_team.custom_minimum_size = Vector2(150, 46)
-	brow.add_child(_br_team)
-	var brb := _button("BATTLE ROYALE", Color(0.35, 0.6, 1.0))
-	brb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	brb.pressed.connect(func() -> void:
-		br_requested.emit(_diff.selected, [1, 2, 4][_br_team.selected])
-	)
-	brow.add_child(brb)
-
-	v.add_child(_label("LAN MULTIPLAYER  (same Wi-Fi or hotspot)"))
-	var host := _button("HOST GAME", Color(0.3, 0.75, 0.5))
-	host.pressed.connect(func() -> void: host_requested.emit())
 	v.add_child(host)
-	var hbr := _button("HOST BATTLE ROYALE  (teams from the box above)", Color(0.35, 0.6, 1.0))
-	hbr.pressed.connect(func() -> void: host_br_requested.emit([1, 2, 4][_br_team.selected]))
-	v.add_child(hbr)
-	var games := _label("Games found nearby:")
-	games.add_theme_font_size_override("font_size", 14)
-	v.add_child(games)
+	var sep := HSeparator.new()
+	sep.add_theme_constant_override("separation", 14)
+	v.add_child(sep)
+	_rooms_label = UI.title("GAMES NEARBY", 16)
+	v.add_child(_rooms_label)
 	_rooms_box = VBoxContainer.new()
 	_rooms_box.add_theme_constant_override("separation", 6)
 	v.add_child(_rooms_box)
-	var none := Label.new()
-	none.text = "Searching..."
-	none.add_theme_color_override("font_color", Color(0.6, 0.62, 0.66))
-	_rooms_box.add_child(none)
 	var jrow := HBoxContainer.new()
-	jrow.add_theme_constant_override("separation", 8)
 	v.add_child(jrow)
 	_ip_edit = LineEdit.new()
 	_ip_edit.placeholder_text = "Host IP, e.g. 192.168.43.1"
-	_ip_edit.custom_minimum_size = Vector2(0, 46)
+	_ip_edit.custom_minimum_size = Vector2(0, 50)
 	_ip_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	jrow.add_child(_ip_edit)
-	var join := _button("JOIN", Color(0.35, 0.6, 0.95))
-	join.custom_minimum_size = Vector2(100, 46)
+	var join := UI.cta("JOIN", Color(0.4, 0.65, 1.0))
+	join.add_theme_font_size_override("font_size", 22)
+	join.custom_minimum_size = Vector2(110, 50)
 	join.pressed.connect(func() -> void:
 		if _ip_edit.text.strip_edges() != "":
 			join_requested.emit(_ip_edit.text.strip_edges())
 	)
 	jrow.add_child(join)
 
-	_status = Label.new()
-	_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_status.add_theme_color_override("font_color", Color(1.0, 0.6, 0.5))
-	v.add_child(_status)
-
-	menu_cam = Camera3D.new()
-	menu_cam.fov = 60.0
-	menu_cam.far = 900.0
-
-
-func _label(t: String) -> Label:
-	var l := Label.new()
-	l.text = t
-	l.add_theme_font_size_override("font_size", 15)
-	l.add_theme_color_override("font_color", Color(0.55, 0.8, 0.95))
-	return l
-
-
-func _button(t: String, c: Color) -> Button:
-	var b := Button.new()
-	b.text = t
-	b.custom_minimum_size = Vector2(0, 50)
-	var n := StyleBoxFlat.new()
-	n.bg_color = c.darkened(0.35)
-	n.set_corner_radius_all(6)
-	var h := n.duplicate() as StyleBoxFlat
-	h.bg_color = c.darkened(0.15)
-	b.add_theme_stylebox_override("normal", n)
-	b.add_theme_stylebox_override("hover", h)
-	b.add_theme_stylebox_override("pressed", h)
-	b.add_theme_font_size_override("font_size", 18)
-	return b
-
-
-func player_name() -> String:
-	var n := _name_edit.text.strip_edges()
-	return n if n != "" else "Player%d" % (randi() % 900 + 100)
-
-
-func _load_name() -> String:
-	var cfg := ConfigFile.new()
-	if cfg.load(PROFILE) == OK:
-		outfit = String(cfg.get_value("profile", "outfit", "Woodland"))
-		camo = String(cfg.get_value("profile", "camo", "Factory"))
-		primary = String(cfg.get_value("profile", "primary", "ar"))
-		return String(cfg.get_value("profile", "name", ""))
-	return ""
-
-
-func _save_name() -> void:
-	var cfg := ConfigFile.new()
-	cfg.set_value("profile", "name", _name_edit.text.strip_edges())
-	cfg.set_value("profile", "outfit", outfit)
-	cfg.set_value("profile", "camo", camo)
-	cfg.set_value("profile", "primary", primary)
-	cfg.save(PROFILE)
-
 
 # ------------------------------------------------------------------------------
-# Loadout (skins) with a live 3D preview
+# 3D soldier in the middle of the screen
 # ------------------------------------------------------------------------------
 
-func _toggle_loadout() -> void:
-	if _loadout == null:
-		_build_loadout()
-	_loadout.visible = not _loadout.visible
-
-
-func _swatch_button(text: String, c: Color, on_press: Callable) -> Button:
-	var b := Button.new()
-	b.text = text
-	b.custom_minimum_size = Vector2(128, 44)
-	var n := StyleBoxFlat.new()
-	n.bg_color = c
-	n.set_corner_radius_all(6)
-	n.border_color = Color(1, 1, 1, 0.35)
-	n.set_border_width_all(1)
-	var h := n.duplicate() as StyleBoxFlat
-	h.border_color = Color(1.0, 0.8, 0.35)
-	h.set_border_width_all(3)
-	b.add_theme_stylebox_override("normal", n)
-	b.add_theme_stylebox_override("hover", h)
-	b.add_theme_stylebox_override("pressed", h)
-	b.add_theme_color_override("font_color", Color.WHITE if c.get_luminance() < 0.55 else Color.BLACK)
-	b.add_theme_constant_override("outline_size", 3)
-	b.pressed.connect(on_press)
-	return b
-
-
-func _build_loadout() -> void:
-	_loadout = PanelContainer.new()
-	_loadout.set_anchors_preset(Control.PRESET_RIGHT_WIDE)
-	_loadout.offset_left = -640.0
-	_loadout.offset_right = -18.0
-	_loadout.offset_top = 18.0
-	_loadout.offset_bottom = -18.0
-	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color(0.05, 0.06, 0.08, 0.92)
-	sb.set_corner_radius_all(10)
-	sb.content_margin_left = 16
-	sb.content_margin_right = 16
-	sb.content_margin_top = 12
-	sb.content_margin_bottom = 12
-	_loadout.add_theme_stylebox_override("panel", sb)
-	add_child(_loadout)
-	var h := HBoxContainer.new()
-	h.add_theme_constant_override("separation", 14)
-	_loadout.add_child(h)
-
-	# 3D preview in its own little world
+func _build_preview(root: Control) -> void:
 	var svc := SubViewportContainer.new()
 	svc.stretch = true
-	svc.custom_minimum_size = Vector2(250, 0)
-	svc.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	h.add_child(svc)
+	svc.set_anchors_preset(Control.PRESET_CENTER)
+	svc.offset_left = -330.0
+	svc.offset_right = 150.0
+	svc.offset_top = -330.0
+	svc.offset_bottom = 330.0
+	svc.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(svc)
 	var sv := SubViewport.new()
 	sv.own_world_3d = true
 	sv.transparent_bg = true
+	sv.msaa_3d = Viewport.MSAA_DISABLED
 	svc.add_child(sv)
 	_preview_root = Node3D.new()
 	sv.add_child(_preview_root)
@@ -298,75 +471,43 @@ func _build_loadout() -> void:
 	var e := Environment.new()
 	e.background_mode = Environment.BG_CLEAR_COLOR
 	e.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	e.ambient_light_color = Color(0.55, 0.58, 0.65)
+	e.ambient_light_color = Color(0.5, 0.54, 0.62)
 	e.tonemap_mode = Environment.TONE_MAPPER_AGX
 	env.environment = e
 	_preview_root.add_child(env)
 	var key := DirectionalLight3D.new()
-	key.rotation_degrees = Vector3(-30, 35, 0)
-	key.light_energy = 1.4
+	key.rotation_degrees = Vector3(-28, 30, 0)
+	key.light_energy = 1.5
 	_preview_root.add_child(key)
 	var rim := DirectionalLight3D.new()
-	rim.rotation_degrees = Vector3(-15, 200, 0)
-	rim.light_color = Color(1.0, 0.75, 0.45)
-	rim.light_energy = 0.9
+	rim.rotation_degrees = Vector3(-10, 205, 0)
+	rim.light_color = Color(1.0, 0.7, 0.4)
+	rim.light_energy = 1.3
 	_preview_root.add_child(rim)
-	var cam := Camera3D.new()
-	cam.fov = 38.0
-	_preview_root.add_child(cam)
-	cam.look_at_from_position(Vector3(0, 1.15, 3.6), Vector3(0, 0.95, 0))
-	_rebuild_preview()
-
-	var right := VBoxContainer.new()
-	right.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	right.add_theme_constant_override("separation", 8)
-	h.add_child(right)
-	var t := Label.new()
-	t.text = "LOADOUT"
-	t.add_theme_font_size_override("font_size", 24)
-	t.add_theme_color_override("font_color", Color(1.0, 0.78, 0.35))
-	right.add_child(t)
-	right.add_child(_label("PRIMARY WEAPON"))
-	var pg := GridContainer.new()
-	pg.columns = 2
-	right.add_child(pg)
-	var class_col := {"rifle": Color(0.25, 0.32, 0.45), "smg": Color(0.3, 0.42, 0.3), "shotgun": Color(0.45, 0.3, 0.22),
-		"sniper": Color(0.4, 0.25, 0.4), "dmr": Color(0.35, 0.33, 0.22)}
-	for gid: String in Catalog.PRIMARIES:
-		var gdef: Dictionary = Catalog.GUNS[gid]
-		pg.add_child(_swatch_button(String(gdef["name"]), class_col.get(gdef["class"], Color(0.3, 0.3, 0.3)), func() -> void:
-			primary = gid
-			_save_name()
-			primary_changed.emit(primary)
-		))
-	right.add_child(_label("OUTFIT"))
-	var og := GridContainer.new()
-	og.columns = 2
-	right.add_child(og)
-	for o: String in Soldier.OUTFITS.keys():
-		var oc: Color = (Soldier.OUTFITS[o] as Array)[0]
-		og.add_child(_swatch_button(o, oc, func() -> void:
-			outfit = o
-			_save_name()
-			_rebuild_preview()
-			loadout_changed.emit(outfit, camo)
-		))
-	right.add_child(_label("WEAPON CAMO"))
-	var cg := GridContainer.new()
-	cg.columns = 2
-	right.add_child(cg)
-	for c: String in Models.CAMOS.keys():
-		var arr: Array = Models.CAMOS[c]
-		var cc: Color = arr[1] if c != "Dragon Gold" else Color(1.0, 0.75, 0.3)
-		cg.add_child(_swatch_button(c, cc, func() -> void:
-			camo = c
-			_save_name()
-			loadout_changed.emit(outfit, camo)
-		))
-	var done := _button("DONE", Color(0.3, 0.75, 0.5))
-	done.pressed.connect(func() -> void: _loadout.visible = false)
-	right.add_child(done)
-	_loadout.visible = false
+	# Floor disc under the soldier
+	var disc := MeshInstance3D.new()
+	var cm := CylinderMesh.new()
+	cm.top_radius = 0.75
+	cm.bottom_radius = 0.75
+	cm.height = 0.02
+	disc.mesh = cm
+	var dm := StandardMaterial3D.new()
+	dm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	dm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	dm.albedo_color = Color(1.0, 0.6, 0.15, 0.25)
+	disc.material_override = dm
+	_preview_root.add_child(disc)
+	_preview_cam = Camera3D.new()
+	_preview_cam.fov = 30.0
+	_preview_root.add_child(_preview_cam)
+	_preview_cam.look_at_from_position(Vector3(0, 1.05, 4.4), Vector3(0, 0.92, 0))
+	_gun_label = UI.title("", 18, UI.ACCENT_2)
+	_gun_label.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	_gun_label.offset_left = -330.0
+	_gun_label.offset_right = 150.0
+	_gun_label.offset_top = -120.0
+	_gun_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	root.add_child(_gun_label)
 
 
 func _rebuild_preview() -> void:
@@ -376,25 +517,88 @@ func _rebuild_preview() -> void:
 		_preview_soldier.queue_free()
 	_preview_soldier = Soldier.new()
 	_preview_root.add_child(_preview_soldier)
-	_preview_soldier.setup(world, outfit, Color(1.0, 0.65, 0.25))
+	_preview_soldier.setup(world, outfit, Color(1.0, 0.65, 0.25), primary)
 	_preview_soldier.set_motion(0.0, 0.0, 0.0, 0.0)
 	_preview_soldier.rotation_degrees.y = 200.0
+	_gun_label.text = "%s   •   %s" % [String((Catalog.GUNS[primary] as Dictionary)["name"]), outfit.to_upper()]
+
+
+# ------------------------------------------------------------------------------
+# Profile, XP and level
+# ------------------------------------------------------------------------------
+
+var _saved_name := ""
+
+
+func _load_profile() -> void:
+	var cfg := ConfigFile.new()
+	if cfg.load(PROFILE) == OK:
+		outfit = String(cfg.get_value("profile", "outfit", "Woodland"))
+		camo = String(cfg.get_value("profile", "camo", "Factory"))
+		primary = String(cfg.get_value("profile", "primary", "ar"))
+		xp = int(cfg.get_value("profile", "xp", 0))
+		_saved_name = String(cfg.get_value("profile", "name", ""))
+	if not Catalog.GUNS.has(primary):
+		primary = "ar"
+
+
+func _save_profile() -> void:
+	var cfg := ConfigFile.new()
+	cfg.set_value("profile", "name", _name_edit.text.strip_edges() if _name_edit != null else _saved_name)
+	cfg.set_value("profile", "outfit", outfit)
+	cfg.set_value("profile", "camo", camo)
+	cfg.set_value("profile", "primary", primary)
+	cfg.set_value("profile", "xp", xp)
+	cfg.save(PROFILE)
+
+
+func level() -> int:
+	return 1 + int(floor(sqrt(float(xp) / 250.0)))
+
+
+func add_xp(amount: int) -> void:
+	xp += amount
+	_save_profile()
+	_update_level()
+
+
+func _update_level() -> void:
+	if _level_label == null:
+		return
+	var lv := level()
+	var lo := 250.0 * float((lv - 1) * (lv - 1))
+	var hi := 250.0 * float(lv * lv)
+	_level_label.text = "LV %d" % lv
+	_xp_bar.max_value = hi - lo
+	_xp_bar.value = float(xp) - lo
+
+
+func player_name() -> String:
+	var n := _name_edit.text.strip_edges()
+	return n if n != "" else "Player%d" % (randi() % 900 + 100)
 
 
 func set_status(t: String) -> void:
 	_status.text = t
 
 
+# ------------------------------------------------------------------------------
+# Open / close, LAN room list, camera orbit
+# ------------------------------------------------------------------------------
+
 func open(world_parent: Node3D) -> void:
 	visible = true
 	if menu_cam.get_parent() == null:
 		world_parent.add_child(menu_cam)
 	menu_cam.current = true
+	if _preview_soldier == null:
+		_rebuild_preview()
 	if discovery != null:
 		discovery.start_listen()
 		if not discovery.rooms_changed.is_connected(_refresh_rooms):
 			discovery.rooms_changed.connect(_refresh_rooms)
 	_refresh_rooms()
+	_update_level()
 
 
 func close() -> void:
@@ -407,24 +611,27 @@ func _refresh_rooms() -> void:
 	for c in _rooms_box.get_children():
 		c.queue_free()
 	var rooms: Dictionary = discovery.rooms if discovery != null else {}
+	_rooms_label.text = "GAMES NEARBY  (%d)" % rooms.size()
 	if rooms.is_empty():
 		var none := Label.new()
-		none.text = "Searching... (or type the host's IP below)"
-		none.add_theme_color_override("font_color", Color(0.6, 0.62, 0.66))
+		none.text = "Searching... or type the host's IP below"
+		none.add_theme_color_override("font_color", UI.MUTED)
 		_rooms_box.add_child(none)
 		return
 	for ip: String in rooms.keys():
 		var r: Dictionary = rooms[ip]
-		var b := _button("JOIN  %s  (%d players)  %s" % [r["name"], int(r["players"]), ip], Color(0.35, 0.6, 0.95))
+		var b := Button.new()
+		b.text = "%s   •   %d players   •   %s" % [r["name"], int(r["players"]), ip]
+		b.custom_minimum_size = Vector2(0, 52)
 		b.pressed.connect(func() -> void: join_requested.emit(ip))
 		_rooms_box.add_child(b)
 
 
 func _process(delta: float) -> void:
-	if _preview_soldier != null and _loadout != null and _loadout.visible:
-		_preview_soldier.rotation.y += delta * 0.6
+	if _preview_soldier != null and visible:
+		_preview_soldier.rotation.y += delta * 0.35
 	if not visible or menu_cam == null or not menu_cam.is_inside_tree():
 		return
-	_orbit_t += delta * 0.06
-	var eye := Vector3(sin(_orbit_t) * 48.0, 16.0, cos(_orbit_t) * 48.0)
-	menu_cam.global_transform = Transform3D(Basis.looking_at(Vector3(0, 2, 0) - eye, Vector3.UP), eye)
+	_orbit_t += delta * 0.05
+	var eye := Vector3(sin(_orbit_t) * 48.0, 14.0, cos(_orbit_t) * 48.0)
+	menu_cam.global_transform = Transform3D(Basis.looking_at(Vector3(0, 3, 0) - eye, Vector3.UP), eye)

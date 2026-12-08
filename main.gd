@@ -24,7 +24,11 @@ var _loading: CanvasLayer
 var _loading_bar: ProgressBar
 var _loading_label: Label
 
+const UITheme := preload("res://game/ui/ui_theme.gd")
+
 func _ready() -> void:
+	# One look for every screen (menu, HUD, panels).
+	get_tree().root.theme = UITheme.get_theme()
 	# Show a loading screen immediately, then build the game over several frames
 	# so the phone never sits on a black screen.
 	_build_loading_screen()
@@ -164,6 +168,15 @@ func _setup_menu() -> void:
 	game.hud_event.connect(func(kind: String, data: Dictionary) -> void:
 		if kind == "error":
 			menu.set_status(String(data.get("text", "")))
+		# XP: kills, wins and good placements level up your profile.
+		elif kind == "feed" and not game.kill_feed.is_empty():
+			var e: Dictionary = game.kill_feed.back()
+			if String(e["killer"]) == "YOU" and float(e["t"]) < 0.05:
+				menu.add_xp(150 if bool(e["head"]) else 100)
+		elif kind == "match_over" and String(data.get("winner", "")) == "YOU":
+			menu.add_xp(500)
+		elif kind == "br_result":
+			menu.add_xp(1000 if bool(data.get("win", false)) else maxi(0, 400 - int(data.get("place", 12)) * 40))
 	)
 	player.frozen = true
 	weapons.set_alive(false)
@@ -1446,12 +1459,80 @@ class TouchActionButton extends Control:
 			border = Color(0.25, 0.95, 0.85, 0.95) if is_selected_in_editor else Color(0.95, 0.85, 0.30, 0.78)
 
 		draw_circle(center, radius, fill)
-		draw_arc(center, radius, 0.0, TAU, 36, border, 3.0 if (is_pressed_state or is_selected_in_editor) else 2.0, true)
+		draw_circle(center, radius * 0.86, Color(1, 1, 1, 0.035))
+		draw_arc(center, radius, 0.0, TAU, 40, border, 3.0 if (is_pressed_state or is_selected_in_editor) else 1.6, true)
+		var ic := Color(0.97, 0.98, 1.0, 0.95) if not is_pressed_state else Color(1, 1, 1)
+		var k := radius * 0.42
+		_draw_icon(center, k, ic)
+		# Small caption under the icon (grenade count etc.)
+		var font := get_theme_default_font()
+		var cap := _caption()
+		if cap != "":
+			var fs := int(round(13.0 * button_scale))
+			draw_string(font, Vector2(0.0, center.y + radius * 0.78), cap, HORIZONTAL_ALIGNMENT_CENTER, size.x, fs, Color(1, 1, 1, 0.8))
 
-		var font := ThemeDB.fallback_font
-		var font_size := int(round(16.0 * button_scale))
-		var text_pos := Vector2(0.0, size.y * 0.5 + float(font_size) * 0.35)
-		draw_string(font, text_pos, label_text, HORIZONTAL_ALIGNMENT_CENTER, size.x, font_size, Color(0.96, 0.97, 0.99, 0.94))
+	func _caption() -> String:
+		if action_id == "grenade":
+			return label_text.replace("NADE ", "x")
+		return ""
+
+	func _draw_icon(c: Vector2, k: float, col: Color) -> void:
+		var w := maxf(2.0, k * 0.16)
+		match action_id:
+			"fire":
+				# bullet
+				var body := PackedVector2Array([c + Vector2(-k * 0.32, k * 0.9), c + Vector2(k * 0.32, k * 0.9), c + Vector2(k * 0.32, -k * 0.25),
+					c + Vector2(0, -k * 0.95), c + Vector2(-k * 0.32, -k * 0.25)])
+				draw_colored_polygon(body, col)
+				draw_line(c + Vector2(-k * 0.42, k * 0.55), c + Vector2(k * 0.42, k * 0.55), Color(0, 0, 0, 0.5), w * 0.6)
+			"ads":
+				draw_arc(c, k * 0.72, 0, TAU, 28, col, w, true)
+				for d in [Vector2(1, 0), Vector2(-1, 0), Vector2(0, 1), Vector2(0, -1)]:
+					draw_line(c + d * k * 0.3, c + d * k * 1.05, col, w * 0.8, true)
+				draw_circle(c, w * 0.7, col)
+			"jump":
+				draw_line(c + Vector2(0, k * 0.85), c + Vector2(0, -k * 0.6), col, w * 1.2, true)
+				draw_colored_polygon(PackedVector2Array([c + Vector2(0, -k), c + Vector2(k * 0.6, -k * 0.25), c + Vector2(-k * 0.6, -k * 0.25)]), col)
+			"crouch":
+				# sliding figure: head + low body + motion lines
+				draw_circle(c + Vector2(k * 0.45, -k * 0.35), k * 0.22, col)
+				draw_line(c + Vector2(k * 0.3, -k * 0.1), c + Vector2(-k * 0.5, k * 0.45), col, w * 1.3, true)
+				draw_line(c + Vector2(-k * 0.5, k * 0.45), c + Vector2(k * 0.6, k * 0.6), col, w * 1.1, true)
+				for i in 3:
+					var y := -k * 0.5 + float(i) * k * 0.3
+					draw_line(c + Vector2(-k * 1.0, y), c + Vector2(-k * 0.55, y), Color(col, 0.6), w * 0.6, true)
+			"reload":
+				draw_arc(c, k * 0.72, -PI * 0.15, PI * 1.45, 24, col, w, true)
+				var tip := c + Vector2(cos(-PI * 0.15), sin(-PI * 0.15)) * k * 0.72
+				draw_colored_polygon(PackedVector2Array([tip + Vector2(-k * 0.05, -k * 0.38), tip + Vector2(k * 0.38, k * 0.08), tip + Vector2(-k * 0.3, k * 0.12)]), col)
+			"inspect":
+				# eye
+				var pts := PackedVector2Array()
+				for i in 17:
+					var a := PI * float(i) / 16.0
+					pts.append(c + Vector2(-cos(a) * k, -sin(a) * k * 0.55))
+				for i in 17:
+					var a := PI * float(i) / 16.0
+					pts.append(c + Vector2(cos(a) * k, sin(a) * k * 0.55))
+				draw_polyline(pts, col, w * 0.8, true)
+				draw_circle(c, k * 0.3, col)
+			"swap":
+				draw_line(c + Vector2(-k * 0.8, -k * 0.3), c + Vector2(k * 0.6, -k * 0.3), col, w, true)
+				draw_colored_polygon(PackedVector2Array([c + Vector2(k * 0.9, -k * 0.3), c + Vector2(k * 0.45, -k * 0.62), c + Vector2(k * 0.45, k * 0.02)]), col)
+				draw_line(c + Vector2(k * 0.8, k * 0.35), c + Vector2(-k * 0.6, k * 0.35), col, w, true)
+				draw_colored_polygon(PackedVector2Array([c + Vector2(-k * 0.9, k * 0.35), c + Vector2(-k * 0.45, k * 0.03), c + Vector2(-k * 0.45, k * 0.67)]), col)
+			"lean_l", "lean_r":
+				var s := -1.0 if action_id == "lean_l" else 1.0
+				draw_circle(c + Vector2(s * k * 0.45, -k * 0.6), k * 0.22, col)
+				draw_line(c + Vector2(s * k * 0.35, -k * 0.35), c + Vector2(-s * k * 0.1, k * 0.85), col, w * 1.3, true)
+				draw_arc(c, k * 0.95, -PI * 0.5 - s * 0.9, -PI * 0.5 - s * 0.2, 10, Color(col, 0.6), w * 0.7, true)
+			"grenade":
+				draw_circle(c + Vector2(0, k * 0.15), k * 0.55, col)
+				draw_rect(Rect2(c + Vector2(-k * 0.2, -k * 0.65), Vector2(k * 0.4, k * 0.3)), col)
+				draw_arc(c + Vector2(k * 0.35, -k * 0.6), k * 0.2, 0, TAU, 12, col, w * 0.6, true)
+			_:
+				var font := get_theme_default_font()
+				draw_string(font, Vector2(0.0, c.y + 6.0), label_text, HORIZONTAL_ALIGNMENT_CENTER, size.x, 16, col)
 
 
 class TouchHUD extends CanvasLayer:
@@ -1504,6 +1585,9 @@ class TouchHUD extends CanvasLayer:
 	var _editor_drag_offset: Vector2 = Vector2.ZERO
 
 	var _crosshair: Control
+	var show_debug: bool = false
+	var _hp_label: Label
+	var _mag_label: Label
 	var _crosshair_spread: float = 10.0
 	var _debug_label: Label
 	var _settings_panel: PanelContainer
@@ -1623,14 +1707,15 @@ class TouchHUD extends CanvasLayer:
 		add_child(top_hbox)
 
 		var menu_btn := Button.new()
-		menu_btn.text = "MENU / HUD"
-		menu_btn.custom_minimum_size = Vector2(130, 44)
+		menu_btn.text = "≡  MENU"
+		menu_btn.custom_minimum_size = Vector2(110, 42)
 		menu_btn.pressed.connect(_toggle_settings_panel)
 		top_hbox.add_child(menu_btn)
 
 		_debug_label = Label.new()
 		_debug_label.name = "DebugOverlay"
-		_debug_label.add_theme_font_size_override("font_size", 16)
+		_debug_label.add_theme_font_size_override("font_size", 14)
+		_debug_label.add_theme_color_override("font_color", Color(0.75, 0.8, 0.85, 0.7))
 		_debug_label.add_theme_color_override("font_outline_color", Color.BLACK)
 		_debug_label.add_theme_constant_override("outline_size", 3)
 		top_hbox.add_child(_debug_label)
@@ -1652,12 +1737,24 @@ class TouchHUD extends CanvasLayer:
 		_weapon_label.add_theme_constant_override("outline_size", 4)
 		_weapon_label.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.7))
 		panel.add_child(_weapon_label)
+		var arow := HBoxContainer.new()
+		arow.alignment = BoxContainer.ALIGNMENT_END
+		arow.add_theme_constant_override("separation", 6)
+		arow.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		panel.add_child(arow)
+		_mag_label = Label.new()
+		_mag_label.add_theme_font_override("font", load("res://assets/fonts/Rajdhani-Bold.ttf"))
+		_mag_label.add_theme_font_size_override("font_size", 46)
+		_mag_label.add_theme_constant_override("outline_size", 6)
+		_mag_label.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.7))
+		arow.add_child(_mag_label)
 		_ammo_label = Label.new()
 		_ammo_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-		_ammo_label.add_theme_font_size_override("font_size", 30)
-		_ammo_label.add_theme_constant_override("outline_size", 6)
+		_ammo_label.add_theme_font_size_override("font_size", 22)
+		_ammo_label.add_theme_constant_override("outline_size", 5)
 		_ammo_label.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.75))
-		panel.add_child(_ammo_label)
+		_ammo_label.add_theme_color_override("font_color", Color(0.8, 0.84, 0.9))
+		arow.add_child(_ammo_label)
 
 		_health_bar = ProgressBar.new()
 		_health_bar.name = "Health"
@@ -1665,10 +1762,10 @@ class TouchHUD extends CanvasLayer:
 		_health_bar.value = 100.0
 		_health_bar.show_percentage = false
 		_health_bar.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
-		_health_bar.offset_left = -130.0
-		_health_bar.offset_right = 130.0
-		_health_bar.offset_top = -30.0
-		_health_bar.offset_bottom = -18.0
+		_health_bar.offset_left = -145.0
+		_health_bar.offset_right = 145.0
+		_health_bar.offset_top = -32.0
+		_health_bar.offset_bottom = -20.0
 		_health_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		var fill := StyleBoxFlat.new()
 		fill.bg_color = Color(0.35, 0.9, 0.55, 0.85)
@@ -1679,6 +1776,19 @@ class TouchHUD extends CanvasLayer:
 		_health_bar.add_theme_stylebox_override("fill", fill)
 		_health_bar.add_theme_stylebox_override("background", bg)
 		add_child(_health_bar)
+		_hp_label = Label.new()
+		_hp_label.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+		_hp_label.offset_left = -215.0
+		_hp_label.offset_right = -152.0
+		_hp_label.offset_top = -44.0
+		_hp_label.offset_bottom = -12.0
+		_hp_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		_hp_label.add_theme_font_override("font", load("res://assets/fonts/Rajdhani-Bold.ttf"))
+		_hp_label.add_theme_font_size_override("font_size", 26)
+		_hp_label.add_theme_constant_override("outline_size", 5)
+		_hp_label.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.75))
+		_hp_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		add_child(_hp_label)
 
 		_view_btn = Button.new()
 		_view_btn.text = "SHOWCASE VIEW"
@@ -1779,8 +1889,16 @@ class TouchHUD extends CanvasLayer:
 		top_bar.add_child(score_btn)
 		top_bar.move_child(score_btn, 1)
 		_net_label = Label.new()
-		_net_label.add_theme_color_override("font_color", Color(0.55, 0.9, 0.65))
-		_net_label.add_theme_constant_override("outline_size", 3)
+		_net_label.add_theme_color_override("font_color", Color(1.0, 0.85, 0.45))
+		_net_label.add_theme_font_size_override("font_size", 17)
+		var chip := StyleBoxFlat.new()
+		chip.bg_color = Color(0.03, 0.04, 0.06, 0.65)
+		chip.set_corner_radius_all(3)
+		chip.content_margin_left = 12
+		chip.content_margin_right = 12
+		chip.content_margin_top = 6
+		chip.content_margin_bottom = 6
+		_net_label.add_theme_stylebox_override("normal", chip)
 		top_bar.add_child(_net_label)
 
 		_score_panel = PanelContainer.new()
@@ -1911,17 +2029,27 @@ class TouchHUD extends CanvasLayer:
 		if game == null:
 			return
 		for e: Dictionary in game.kill_feed:
-			var l := Label.new()
-			l.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-			l.text = "%s  [%s]%s  %s" % [e["killer"], e["weapon"], " ✕" if bool(e["head"]) else "", e["victim"]]
-			l.add_theme_font_size_override("font_size", 15)
-			l.add_theme_constant_override("outline_size", 4)
-			l.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.8))
 			var mine := String(e["killer"]) == "YOU"
 			var me_dead := String(e["victim"]) == "YOU"
-			l.add_theme_color_override("font_color", Color(1.0, 0.85, 0.4) if mine else (Color(1.0, 0.45, 0.4) if me_dead else Color(0.92, 0.94, 0.97)))
-			l.set_meta("entry", e)
-			_feed_box.add_child(l)
+			var chip := PanelContainer.new()
+			var sb := StyleBoxFlat.new()
+			sb.bg_color = Color(0.45, 0.3, 0.05, 0.75) if mine else (Color(0.45, 0.08, 0.06, 0.75) if me_dead else Color(0.03, 0.04, 0.06, 0.62))
+			sb.set_corner_radius_all(3)
+			sb.skew = Vector2(0.2, 0)
+			sb.content_margin_left = 10
+			sb.content_margin_right = 12
+			sb.content_margin_top = 2
+			sb.content_margin_bottom = 2
+			chip.add_theme_stylebox_override("panel", sb)
+			chip.size_flags_horizontal = Control.SIZE_SHRINK_END
+			chip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			var l := Label.new()
+			l.text = "%s   %s%s   %s" % [e["killer"], e["weapon"], "  ◎" if bool(e["head"]) else "", e["victim"]]
+			l.add_theme_font_size_override("font_size", 16)
+			l.add_theme_color_override("font_color", Color(1.0, 0.9, 0.6) if mine else Color(0.95, 0.96, 0.98))
+			chip.add_child(l)
+			chip.set_meta("entry", e)
+			_feed_box.add_child(chip)
 
 	func _refresh_scores() -> void:
 		if game == null or _score_grid == null:
@@ -1945,10 +2073,15 @@ class TouchHUD extends CanvasLayer:
 		if weapons == null:
 			return
 		_weapon_label.text = weapons.weapon_name()
-		_ammo_label.text = weapons.ammo_text()
 		var w: Dictionary = weapons.current()
+		if weapons.is_melee():
+			_mag_label.text = "—"
+			_ammo_label.text = ""
+		else:
+			_mag_label.text = str(int(w["ammo"]))
+			_ammo_label.text = "/ %d" % int(w["reserve"])
 		var low := not weapons.is_melee() and int(w["ammo"]) <= int(int(w["def"]["mag"]) * 0.25)
-		_ammo_label.add_theme_color_override("font_color", Color(1.0, 0.45, 0.35) if low else Color(0.97, 0.98, 1.0))
+		_mag_label.add_theme_color_override("font_color", Color(1.0, 0.45, 0.35) if low else Color(0.97, 0.98, 1.0))
 
 	func _on_hit_confirmed(killed: bool, headshot: bool) -> void:
 		_hit_t = 0.0
@@ -1959,8 +2092,18 @@ class TouchHUD extends CanvasLayer:
 		_settings_panel = PanelContainer.new()
 		_settings_panel.name = "SettingsPanel"
 		_settings_panel.visible = false
-		_settings_panel.custom_minimum_size = Vector2(440, 0)
+		_settings_panel.custom_minimum_size = Vector2(480, 0)
 		_settings_panel.set_anchors_preset(Control.PRESET_CENTER)
+		_settings_panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
+		_settings_panel.grow_vertical = Control.GROW_DIRECTION_BOTH
+		var psb := UITheme.box(Color(0.045, 0.055, 0.075, 0.97), 6, 0.0, Color(1, 1, 1, 0.08), 1)
+		psb.border_width_top = 4
+		psb.border_color = UITheme.ACCENT
+		psb.content_margin_left = 24
+		psb.content_margin_right = 24
+		psb.content_margin_top = 16
+		psb.content_margin_bottom = 18
+		_settings_panel.add_theme_stylebox_override("panel", psb)
 		add_child(_settings_panel)
 
 		var vbox := VBoxContainer.new()
@@ -1968,9 +2111,10 @@ class TouchHUD extends CanvasLayer:
 		_settings_panel.add_child(vbox)
 
 		var title := Label.new()
-		title.text = "RIFTLINE SETTINGS"
+		title.text = "SETTINGS"
 		title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		title.add_theme_font_size_override("font_size", 20)
+		title.add_theme_font_size_override("font_size", 28)
+		title.add_theme_color_override("font_color", UITheme.ACCENT_2)
 		vbox.add_child(title)
 
 		var sens_label := Label.new()
@@ -2354,7 +2498,7 @@ class TouchHUD extends CanvasLayer:
 					_death_label.visible = false
 		for l in _feed_box.get_children():
 			var e: Dictionary = l.get_meta("entry")
-			(l as Label).modulate.a = clampf(7.0 - float(e["t"]), 0.0, 1.0)
+			(l as CanvasItem).modulate.a = clampf(7.0 - float(e["t"]), 0.0, 1.0)
 		if game != null:
 			match game.mode:
 				MatchScript.Mode.HOST:
@@ -2400,15 +2544,25 @@ class TouchHUD extends CanvasLayer:
 		elif cur_state == MovementStateMachine.State.CROUCH:
 			target_spread *= 0.72
 		_crosshair_spread = lerpf(_crosshair_spread, target_spread, 1.0 - exp(-12.0 * delta))
+		if _hp_label != null:
+			var hpv := int(_health_bar.value)
+			_hp_label.text = str(hpv)
+			_hp_label.visible = _health_bar.visible
+			var fsb := _health_bar.get_theme_stylebox("fill") as StyleBoxFlat
+			if fsb != null:
+				fsb.bg_color = Color(0.35, 0.9, 0.55, 0.9) if hpv > 50 else (Color(1.0, 0.75, 0.25, 0.9) if hpv > 25 else Color(1.0, 0.3, 0.25, 0.95))
 		_crosshair.queue_redraw()
 
 		var fps := Engine.get_frames_per_second()
 		var state_str := player.state_machine.get_state_name(cur_state)
 		var wstate: String = weapons.state_text() if weapons != null else ""
-		_debug_label.text = "FPS: %d  |  %.1f m/s  |  %s  |  %s  |  Floor: %s" % [
-			fps,
-			horiz_speed,
-			state_str,
-			wstate,
-			"YES" if player.is_on_floor() else "NO"
-		]
+		if show_debug:
+			_debug_label.text = "FPS: %d  |  %.1f m/s  |  %s  |  %s  |  Floor: %s" % [
+				fps,
+				horiz_speed,
+				state_str,
+				wstate,
+				"YES" if player.is_on_floor() else "NO"
+			]
+		else:
+			_debug_label.text = "%d FPS" % fps

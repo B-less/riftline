@@ -187,7 +187,8 @@ func _refresh_lobby() -> void:
 
 
 func _process(_delta: float) -> void:
-	var lob: bool = touch_hud.visible and bool(game.get("in_lobby"))
+	var menu_open := (touch_hud.get("_settings_panel") as Control).visible
+	var lob: bool = touch_hud.visible and bool(game.get("in_lobby")) and not menu_open
 	if lob != _lobby.visible:
 		for btn in (touch_hud.get("_buttons") as Dictionary).values():
 			(btn as CanvasItem).visible = not lob
@@ -209,7 +210,7 @@ func _process(_delta: float) -> void:
 		var t := float(game.get("lobby_left"))
 		_lobby_clock.text = "%d:%02d" % [int(ceil(t)) / 60, int(ceil(t)) % 60]
 		_lobby_title.text = "WAITING FOR PLAYERS" if t > 3.0 else "MATCH STARTING"
-	var in_game: bool = touch_hud.visible and int(game.get("mode")) != 0 and not lob
+	var in_game: bool = touch_hud.visible and int(game.get("mode")) != 0 and not lob and not menu_open
 	_radar.visible = in_game
 	var f: Dictionary = pickups.get("focus")
 	_pick_btn.visible = in_game and not f.is_empty()
@@ -546,7 +547,7 @@ func _show_result(title: String, sub: String, win: bool) -> void:
 
 
 func _update_br(br: Node) -> void:
-	var on := br != null and touch_hud.visible and not bool(game.get("in_lobby"))
+	var on := br != null and touch_hud.visible and not bool(game.get("in_lobby")) and not (touch_hud.get("_settings_panel") as Control).visible
 	var alive := bool(game.get("alive"))
 	_armor_bar.visible = on and alive and int(game.get("armor")) > 0
 	_armor_bar.value = int(game.get("armor"))
