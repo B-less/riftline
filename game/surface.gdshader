@@ -29,9 +29,11 @@ global uniform vec4 rl_bake_h_dim;     // size m, min y, y range, px
 global uniform sampler2D rl_bake_lut;  // undoes any colour curve the GPU put on the bake
 global uniform float rl_bake_srgb;     // 1 when the bake target stores sRGB (Vulkan renderer)
 global uniform float rl_bake_lut_on;   // 0 when the GPU stores values exactly (skip the LUT reads)
-global uniform float rl_bake_cheap;    // 1 on Low: one shadow read, two AO reads
+global uniform float rl_bake_cheap;    // 1 on Low: read the pre-shaded top-down mask (one texture read)
+global uniform sampler2D rl_bake_mask; // top-down shade (sun shadow x AO), baked from the full path
 const float BAKE_SUN_RANGE = 700.95;   // sun bake camera far - near
 const float BAKE_H_RANGE = 502.95;     // height bake camera far - near
+const float BAKE_M_RANGE = 402.95;     // shade-mask bake camera far - near
 // Values are stored as bytes 32..255 (the low end can be squeezed by GPUs).
 const float BAKE_E0 = 32.0;
 const float BAKE_ES = 223.0;
@@ -158,6 +160,9 @@ int bake_mode(mat4 pm) {
 	}
 	if (abs(r1 - BAKE_H_RANGE) < 0.5 || abs(r2 - BAKE_H_RANGE) < 0.5) {
 		return 2;
+	}
+	if (abs(r1 - BAKE_M_RANGE) < 0.5 || abs(r2 - BAKE_M_RANGE) < 0.5) {
+		return 3;
 	}
 	return 0;
 }
@@ -417,7 +422,17 @@ void fragment() {
 	}
 
 	float spec = 0.5;
-	if (rl_bake_on > 0.5 && !local_space && bmode == 0) {
+	if (rl_bake_on > 0.5 && !local_space && bmode == 0 && rl_bake_cheap > 0.5) {
+		// Low: one filtered read of the pre-shaded top-down mask. Ground and
+		// roofs get sun shadow + AO; walls get a softer share near the ground.
+		vec2 muv = vec2((w_pos.x + n.x * 0.35 - rl_bake_h_o.x) / rl_bake_h_dim.x + 0.5, (w_pos.z + n.z * 0.35 - rl_bake_h_o.z) / rl_bake_h_dim.x + 0.5);
+		vec4 mk = texture(rl_bake_mask, muv);
+		float shade = mk.b > 0.5 ? mk.r : 1.0;
+		float k = n.y > 0.5 ? 1.0 : (n.y < -0.5 ? 0.0 : 0.55 * (1.0 - smoothstep(0.5, 3.0, w_pos.y - rl_bake_h_dim.y - 4.0)));
+		shade = mix(1.0, shade, k);
+		col *= shade;
+		spec *= shade;
+	} else if (rl_bake_on > 0.5 && !local_space && bmode == 0) {
 		vec2 bl = bake_light(w_pos, n);
 		float fade = 1.0;
 		if (rl_bake_fade > 0.0) {
@@ -451,5 +466,14 @@ void fragment() {
 		SPECULAR = 0.0;
 		ROUGHNESS = 1.0;
 		EMISSION = bake_out(vec3((BAKE_E0 + floor(h * BAKE_ES + 0.5)) / 255.0, 0.0, 1.0));
+	} else if (bmode == 3) {
+		// Shade mask: the full baked lighting for the top surface seen from above.
+		vec2 bl = bake_light(w_pos, vec3(0.0, 1.0, 0.0));
+		float shade = mix(rl_bake_dark, 1.0, bl.x) * mix(1.0, bl.y, rl_bake_ao);
+		ALBEDO = vec3(0.0);
+		METALLIC = 0.0;
+		SPECULAR = 0.0;
+		ROUGHNESS = 1.0;
+		EMISSION = bake_out(vec3(shade, 0.0, 1.0));
 	}
 }

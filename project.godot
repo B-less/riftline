@@ -89,6 +89,10 @@ rl_bake_cheap={
 "type": "float",
 "value": 0.0
 }
+rl_bake_mask={
+"type": "sampler2D",
+"value": ""
+}
 rl_bake_srgb={
 "type": "float",
 "value": 0.0

@@ -991,7 +991,7 @@ func _apply_navmesh(nm: NavigationMesh) -> void:
 # ------------------------------------------------------------------------------
 # Smooth frame rate: FPS cap (physics locked to it) and automatic resolution
 # ------------------------------------------------------------------------------
-const RES_MIN := 0.5
+const RES_MIN := 0.4
 var fps_cap: int = 60
 var auto_res: bool = true
 var _res_max: float = 1.0
@@ -1076,7 +1076,7 @@ func apply_quality(q: int, save: bool = true) -> void:
 			sun.shadow_enabled = false
 			vp.msaa_3d = Viewport.MSAA_DISABLED
 			vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR
-			vp.scaling_3d_scale = 0.6
+			vp.scaling_3d_scale = 0.5
 			env.glow_enabled = false
 			env.fog_density = 0.011
 			probe.visible = false

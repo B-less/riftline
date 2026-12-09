@@ -16,6 +16,7 @@ extends Node
 const SUN_NEAR := 0.05
 const SUN_FAR := 701.0        # far - near must match BAKE_SUN_RANGE in surface.gdshader
 const H_FAR := 503.0          # far - near must match BAKE_H_RANGE
+const M_FAR := 403.0          # far - near must match BAKE_M_RANGE (shade mask)
 
 const AREAS := {
 	"port": {"center": Vector3(0, 0, 0), "half": 64.0, "ymin": -4.0, "ymax": 46.0},
@@ -35,6 +36,7 @@ var _last_fade := -1.0
 var _sun_tex: ImageTexture
 var _h_tex: ImageTexture
 var _lut_tex: ImageTexture
+var _mask_tex: ImageTexture
 var _baked := false
 ## Player setting (Settings: "Baked shadows"). Off = no extra shading cost.
 var enabled := true
@@ -261,6 +263,32 @@ func _bake(key: String) -> void:
 			exact = false
 			break
 	RenderingServer.global_shader_parameter_set("rl_bake_lut_on", 0.0 if exact else 1.0)
+	# Third pass: the finished shading seen from above, for the Low preset
+	# (one texture read per pixel instead of the full shadow + AO lookups).
+	var cheap_was := 1.0 if int(world.get("quality")) == 0 else 0.0
+	RenderingServer.global_shader_parameter_set("rl_bake_cheap", 0.0)
+	var vp_m := _make_vp(Vector2i(h_res, h_res))
+	var cam_m := Camera3D.new()
+	cam_m.projection = Camera3D.PROJECTION_ORTHOGONAL
+	cam_m.keep_aspect = Camera3D.KEEP_WIDTH
+	cam_m.size = half * 2.0
+	cam_m.near = SUN_NEAR
+	cam_m.far = M_FAR
+	cam_m.environment = _bake_env()
+	vp_m.add_child(cam_m)
+	cam_m.global_transform = Transform3D(Basis(Vector3(1, 0, 0), Vector3(0, 0, -1), Vector3(0, 1, 0)), Vector3(c.x, ymax + 150.0, c.z))
+	cam_m.current = true
+	vp_m.render_target_update_mode = SubViewport.UPDATE_ONCE
+	await RenderingServer.frame_post_draw
+	await RenderingServer.frame_post_draw
+	var img_m := vp_m.get_texture().get_image()
+	vp_m.queue_free()
+	RenderingServer.global_shader_parameter_set("rl_bake_cheap", cheap_was)
+	if img_m != null and not img_m.is_empty():
+		img_m.convert(Image.FORMAT_RGBA8)
+		img_m.generate_mipmaps()
+		_mask_tex = ImageTexture.create_from_image(img_m)
+		RenderingServer.global_shader_parameter_set("rl_bake_mask", _mask_tex)
 	_baked = true
 	RenderingServer.global_shader_parameter_set("rl_bake_on", 1.0 if enabled else 0.0)
 	area = key
@@ -351,4 +379,4 @@ func _ground_ok(img: Image, ymin: float, ymax: float, lut: PackedInt32Array) -> 
 
 ## Debug: the last baked textures (for screenshots / tests).
 func debug_images() -> Array:
-	return [_sun_tex, _h_tex]
+	return [_sun_tex, _h_tex, _mask_tex]
