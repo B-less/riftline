@@ -81,6 +81,10 @@ rl_bake_height={
 "type": "sampler2D",
 "value": ""
 }
+rl_bake_srgb={
+"type": "float",
+"value": 0.0
+}
 rl_bake_lut={
 "type": "sampler2D",
 "value": ""

@@ -118,6 +118,19 @@ jobs:
           test -s build/RIFTLINE-debug.apk
           ls -lh build
 
+      - name: Export Vulkan test APK
+        # Second APK ("RIFTLINE Vulkan", installs next to the normal one) that
+        # uses Godot's Vulkan Mobile renderer instead of OpenGL. If Vulkan
+        # can't start on a device, Godot falls back to OpenGL by itself.
+        run: |
+          set -euo pipefail
+          cp project.godot "$RUNNER_TEMP/project.godot.bak"
+          sed -i 's/^renderer\/rendering_method.mobile=.*/renderer\/rendering_method.mobile="mobile"/' project.godot
+          grep -n 'rendering_method' project.godot
+          ~/godot/godot --headless --path . --export-debug "Android Vulkan" build/RIFTLINE-vulkan-debug.apk || echo "Vulkan export failed"
+          cp "$RUNNER_TEMP/project.godot.bak" project.godot
+          ls -lh build
+
       - name: Export release APK
         if: steps.keys.outputs.release == 'true'
         run: |

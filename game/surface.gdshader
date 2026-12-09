@@ -27,11 +27,20 @@ global uniform sampler2D rl_bake_height;
 global uniform vec3 rl_bake_h_o;
 global uniform vec4 rl_bake_h_dim;     // size m, min y, y range, px
 global uniform sampler2D rl_bake_lut;  // undoes any colour curve the GPU put on the bake
+global uniform float rl_bake_srgb;     // 1 when the bake target stores sRGB (Vulkan renderer)
 const float BAKE_SUN_RANGE = 700.95;   // sun bake camera far - near
 const float BAKE_H_RANGE = 502.95;     // height bake camera far - near
 // Values are stored as bytes 32..255 (the low end can be squeezed by GPUs).
 const float BAKE_E0 = 32.0;
 const float BAKE_ES = 223.0;
+
+vec3 bake_out(vec3 v) {
+	// Pre-undo the sRGB encode so the stored bytes equal v.
+	if (rl_bake_srgb > 0.5) {
+		return mix(v / 12.92, pow((v + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), v));
+	}
+	return v;
+}
 
 float bake_byte(float raw) {
 	return texelFetch(rl_bake_lut, ivec2(clamp(int(raw * 255.0 + 0.5), 0, 255), 0), 0).r * 255.0;
@@ -425,13 +434,13 @@ void fragment() {
 		METALLIC = 0.0;
 		SPECULAR = 0.0;
 		ROUGHNESS = 1.0;
-		EMISSION = vec3(hi, lo, 1.0);
+		EMISSION = bake_out(vec3(hi, lo, 1.0));
 	} else if (bmode == 2) {
 		float h = clamp((w_pos.y - rl_bake_h_dim.y) / rl_bake_h_dim.z, 0.0, 1.0);
 		ALBEDO = vec3(0.0);
 		METALLIC = 0.0;
 		SPECULAR = 0.0;
 		ROUGHNESS = 1.0;
-		EMISSION = vec3((BAKE_E0 + floor(h * BAKE_ES + 0.5)) / 255.0, 0.0, 1.0);
+		EMISSION = bake_out(vec3((BAKE_E0 + floor(h * BAKE_ES + 0.5)) / 255.0, 0.0, 1.0));
 	}
 }

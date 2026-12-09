@@ -179,6 +179,21 @@ func _bake(key: String) -> void:
 	RenderingServer.global_shader_parameter_set("rl_bake_h_dim", Vector4(half * 2.0, ymin, ymax - ymin, h_res))
 	# Old bake must not shade the new bake pass.
 	RenderingServer.global_shader_parameter_set("rl_bake_on", 0.0)
+	# First find out how this renderer stores colours: OpenGL keeps them as
+	# written, the Vulkan renderer encodes them as sRGB. Then write accordingly.
+	RenderingServer.global_shader_parameter_set("rl_bake_srgb", 0.0)
+	var probe := _make_calibration()
+	probe.render_target_update_mode = SubViewport.UPDATE_ONCE
+	await RenderingServer.frame_post_draw
+	await RenderingServer.frame_post_draw
+	var probe_img := probe.get_texture().get_image()
+	probe.queue_free()
+	var srgb := false
+	if probe_img != null and not probe_img.is_empty():
+		probe_img.convert(Image.FORMAT_RGBA8)
+		var mid := probe_img.get_pixel(64, 2).r   # wrote 0.25; sRGB storage gives ~0.54
+		srgb = mid > 0.4
+	RenderingServer.global_shader_parameter_set("rl_bake_srgb", 1.0 if srgb else 0.0)
 
 	var vp_cal := _make_calibration()
 	vp_sun.render_target_update_mode = SubViewport.UPDATE_ONCE
@@ -246,7 +261,7 @@ func _make_calibration() -> SubViewport:
 	q.size = Vector2(256, 8)
 	mi.mesh = q
 	var sh := Shader.new()
-	sh.code = "shader_type spatial;\nrender_mode cull_disabled;\nvoid fragment() { ALBEDO = vec3(0.0); SPECULAR = 0.0; ROUGHNESS = 1.0; EMISSION = vec3(floor(UV.x * 256.0) / 255.0); }\n"
+	sh.code = "shader_type spatial;\nrender_mode cull_disabled;\nglobal uniform float rl_bake_srgb;\nvoid fragment() { ALBEDO = vec3(0.0); SPECULAR = 0.0; ROUGHNESS = 1.0; vec3 v = vec3(floor(UV.x * 256.0) / 255.0); if (rl_bake_srgb > 0.5) { v = mix(v / 12.92, pow((v + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), v)); } EMISSION = v; }\n"
 	var m := ShaderMaterial.new()
 	m.shader = sh
 	mi.material_override = m
