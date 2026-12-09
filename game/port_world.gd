@@ -110,9 +110,12 @@ func _process(delta: float) -> void:
 	Prof.add("world", Time.get_ticks_usec() - _pt)
 
 
+var _tick_t := 2.0
+
 func _process_body(delta: float) -> void:
 	_update_quality_guard(delta)
 	_update_dynamic_res(delta)
+	_update_physics_rate(delta)
 	if dust != null and player != null:
 		dust.global_position = player.global_position + Vector3(0.0, 1.4, 0.0)
 	if _auto_detect:
@@ -1075,6 +1078,21 @@ func _update_dynamic_res(delta: float) -> void:
 		_res = minf(_res_max, _res + 0.05)
 		_res_up_t = 3.0
 		get_viewport().scaling_3d_scale = _res
+
+
+## Physics runs at most one step per frame (no catch-up spiral). If the
+## tablet only manages 20 FPS while physics expects 60 steps a second, the
+## whole game runs in slow motion. So the physics rate follows the real frame
+## rate (a little above it), between 20 and the FPS cap.
+func _update_physics_rate(delta: float) -> void:
+	_tick_t -= delta
+	if _tick_t > 0.0:
+		return
+	_tick_t = 1.0
+	var fps := Engine.get_frames_per_second()
+	var want := clampi(int(ceil(fps * 1.05)), 20, fps_cap)
+	if absi(want - Engine.physics_ticks_per_second) >= 3 or (want == fps_cap and Engine.physics_ticks_per_second != fps_cap):
+		Engine.physics_ticks_per_second = want
 
 
 func resolution_percent() -> int:

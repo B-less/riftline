@@ -403,7 +403,19 @@ func _nav_done() -> bool:
 	return d.length() < 1.0
 
 
+var _phys_n := 0
+var _skip_acc := 0.0
+
+
 func _physics_process(delta: float) -> void:
+	# Low preset: bots you can't see and that aren't fighting think and move
+	# every other step (with the time saved up), halving their CPU cost.
+	_phys_n += 1
+	if Soldier.low_end and state != AIState.ENGAGE and state != AIState.DEAD and not bool(soldier.get("on_screen")) and _phys_n % 2 == 1:
+		_skip_acc += delta
+		return
+	delta += _skip_acc
+	_skip_acc = 0.0
 	var _pt := Time.get_ticks_usec()
 	_physics_process_body(delta)
 	Prof.add("bots", Time.get_ticks_usec() - _pt)
