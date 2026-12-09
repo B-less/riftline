@@ -90,8 +90,12 @@ func _warmup_effects() -> void:
 	var fl: OmniLight3D = weapons.get("_flash_light")
 	if fl != null:
 		fl.visible = true
+	var evo_show := _warmup_evo(cam, p, fwd)
 	for i in 8:
 		await get_tree().process_frame
+	evo_show.queue_free()
+	evo_fx.sfx = sfx
+	evo_fx.clear()
 	if fl != null:
 		fl.visible = false
 	fx.warming = false
@@ -101,6 +105,44 @@ func _warmup_effects() -> void:
 	for d in fx.get("_decals"):
 		(d as Node3D).visible = false
 	weapons.set_alive(false)
+
+
+## Evo guns and skins use their own shaders (skin glow, livery paint, lava,
+## polished kit metal, crystals, reticles, particles). Draw one of each behind
+## the loading screen so none of them compiles mid-match.
+func _warmup_evo(cam: Camera3D, p: Vector3, fwd: Vector3) -> Node3D:
+	var EvoKit := preload("res://game/evo/evo_kit.gd")
+	var Catalog := preload("res://game/weapons/gun_catalog.gd")
+	var show := Node3D.new()
+	add_child(show)
+	var right := fwd.cross(Vector3.UP).normalized()
+	var guns := ["ar", "ak", "smg", "sniper", "dmr"]
+	for i in guns.size():
+		var gid: String = guns[i]
+		var glb: Node3D = load("res://assets/guns/%s.glb" % (Catalog.GUNS[gid] as Dictionary)["model"]).instantiate()
+		show.add_child(glb)
+		glb.global_position = cam.global_position + fwd * 2.2 + right * (float(i) - 2.0) * 0.45 + Vector3(0, -0.2, 0)
+		var mi: MeshInstance3D = glb.find_children("*", "MeshInstance3D", true, false)[0]
+		if gid == "dmr":
+			# Molten Lava camo and its sight.
+			var lm := ShaderMaterial.new()
+			lm.shader = preload("res://game/evo/lava_skin.gdshader")
+			mi.material_overlay = lm
+			EvoKit.build_skin_optic("lava", glb, "red_dot")
+		else:
+			# LV7 on one gun (paint + glow + full kit), LV3 on the others (glow only).
+			var lv := 7 if i % 2 == 0 else 3
+			EvoFxScript.apply_skin(mi, gid, lv)
+			EvoKit.build(gid, lv, glb, null, "scope" if gid == "sniper" else "red_dot")
+	evo_fx.sfx = null
+	evo_fx.kill(p + Vector3(0, 1.0, 0), "ar", 7, true)
+	evo_fx.tracer(cam.global_position + Vector3(0.2, -0.2, 0), p + Vector3(0, 1, 0), "ak")
+	evo_fx.impact(p + Vector3(0, 0.5, 0), -fwd, "smg")
+	evo_fx.flare(p + Vector3(0, 0.8, 0), Vector3.UP, "sniper", true)
+	var trail := EvoFxScript.make_trail("ak", 0.6)
+	show.add_child(trail)
+	trail.global_position = cam.global_position + fwd * 2.0
+	return show
 
 
 func _build_loading_screen() -> void:

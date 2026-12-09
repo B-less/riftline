@@ -406,6 +406,20 @@ func summon_view(parent: Node3D, offset: Vector3, gun: String, size: float, dura
 		sfx.play("evo_summon", -3.0, 0.02)
 
 
+## Removes every running effect at once (used after the loading warm-up).
+func clear() -> void:
+	for sp: Dictionary in _spirits:
+		if is_instance_valid(sp["node"]):
+			(sp["node"] as Node).queue_free()
+	_spirits.clear()
+	for d: Dictionary in _tracers:
+		(d["mi"] as MeshInstance3D).visible = false
+		d["t"] = 10.0
+	for p in _bursts + _big:
+		p.emitting = false
+	_banner_t = 10.0
+
+
 func banner(title: String, sub: String, col: Color) -> void:
 	_banner.text = title
 	_banner_sub.text = sub
