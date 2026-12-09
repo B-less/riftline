@@ -176,6 +176,8 @@ var models: RefCounted
 var camo: String = "Factory"
 var evo_fx: Node   # EvoFx (themed tracers, impacts, kill effects, spirits)
 var _evo_surge: float = 0.0
+var _evo_heat: float = 0.0
+var _evo_streak: int = 0
 var _evo_flex: float = 0.0
 var _evo_flex_target: float = 0.0
 
@@ -358,6 +360,7 @@ func _apply_evo(w: Dictionary) -> void:
 		(w["evo_trail"] as Node).queue_free()
 	w.erase("evo_trail")
 	w["evo_mat"] = EvoFx.apply_skin(mesh, id, lv)
+	w["evo_paint"] = mesh.material_overlay if (mesh != null and lv >= 5) else null
 	(w["clips"] as Dictionary).erase("evo_inspect")
 	# Armour kit on the gun (and crystal plates on the magazine).
 	if mesh != null:
@@ -386,11 +389,13 @@ func _apply_evo(w: Dictionary) -> void:
 			for n in body.get_children():
 				if n is MeshInstance3D and (n as MeshInstance3D).mesh is SphereMesh:
 					(n as MeshInstance3D).visible = lv <= 0 and not lava
-	# Evo reloads at max level (same timing as the normal ones).
+	# Evo reloads & first-draw at high levels (same timing as normal).
 	var clips: Dictionary = w["clips"]
 	if not clips.has("reload_tac_base") and clips.has("reload_tac"):
 		clips["reload_tac_base"] = clips["reload_tac"]
 		clips["reload_empty_base"] = clips["reload_empty"]
+	if not clips.has("first_draw_base") and clips.has("first_draw"):
+		clips["first_draw_base"] = clips["first_draw"]
 	if clips.has("reload_tac_base"):
 		clips["reload_tac"] = clips["reload_tac_base"]
 		clips["reload_empty"] = clips["reload_empty_base"]
@@ -398,6 +403,8 @@ func _apply_evo(w: Dictionary) -> void:
 			var prof: Dictionary = def["profile"]
 			clips["reload_tac"] = Clips.retime(Clips.evo_reload(prof, false), float(def["tac_time"]))
 			clips["reload_empty"] = Clips.retime(Clips.evo_reload(prof, true), float(def["empty_time"]))
+	if clips.has("first_draw_base"):
+		clips["first_draw"] = Clips.evo_first_draw(def["profile"]) if (lv >= 5 and def.has("profile")) else clips["first_draw_base"]
 	# Muzzle flash takes the Evo colour from level 2.
 	var flash: Node3D = w.get("flash")
 	if flash != null:
@@ -408,29 +415,37 @@ func _apply_evo(w: Dictionary) -> void:
 		fm.albedo_color = col
 	if lv <= 0 or mesh == null:
 		return
+	EvoKit.set_kills(w.get("evo_kit"), int(w.get("evo_kills", 0)), false)
 	if lv >= 4:
 		var aabb := mesh.get_aabb()
 		var trail := EvoFx.make_trail(id, aabb.size.z)
 		trail.position = aabb.get_center()
 		mesh.add_child(trail)
 		w["evo_trail"] = trail
-	if lv >= 7 and def.has("profile"):
-		w["clips"]["evo_inspect"] = Clips.evo_inspect(def["profile"])
+	if lv >= 5 and def.has("profile"):
+		w["clips"]["evo_inspect"] = Clips.evo_inspect(def["profile"], id)
 
 
-## An enemy died to your gun: Evo kill effects (level 5+).
+## An enemy died to your gun: Evo kill effects (level 5+) & counter/streak (level 1+).
 func evo_kill(pos: Vector3, headshot: bool) -> void:
 	var lv := evo_level()
+	if lv <= 0:
+		return
+	var w := current()
+	var total := int(w.get("evo_kills", 0)) + 1
+	w["evo_kills"] = total
+	_evo_streak += 1
+	EvoKit.set_kills(w.get("evo_kit"), total, true)
+	_evo_surge = 1.0
 	if lv < 5 or evo_fx == null:
 		return
-	evo_fx.kill(pos, String(current()["def"]["id"]), lv, headshot)
-	_evo_surge = 1.0
+	evo_fx.kill(pos, String(w["def"]["id"]), lv, headshot)
 
 
 func _evo_summon() -> void:
 	if evo_fx == null or evo_level() < 6:
 		return
-	evo_fx.summon_view(self, Vector3(0.2, 0.05, -1.0), String(current()["def"]["id"]), 0.62, 3.3)
+	evo_fx.summon_view(self, Vector3(0.16, 0.07, -0.96), String(current()["def"]["id"]), 0.64, 3.3)
 	_evo_surge = 1.0
 
 
@@ -451,6 +466,8 @@ func _update_evo(delta: float) -> void:
 	if lv <= 0:
 		return
 	_evo_surge = maxf(0.0, _evo_surge - delta * 0.9)
+	_evo_heat = maxf(0.0, _evo_heat - delta * 0.42)
+	var streak_norm := clampf(float(_evo_streak) / 4.0, 0.0, 1.0)
 	if action_kind == "":
 		_evo_flex_target = 0.0
 	_evo_flex = move_toward(_evo_flex, _evo_flex_target, delta * (5.0 if _evo_flex_target > _evo_flex else 2.5))
@@ -460,9 +477,17 @@ func _update_evo(delta: float) -> void:
 		EvoKit.set_flex(kit, eased)
 		EvoKit.set_ads(kit, ads_w > 0.45)
 		EvoKit.set_flare(kit, _evo_surge)
+		var spin_rate := 1.4 + _evo_surge * 7.0 + _evo_heat * 5.0 + streak_norm * 3.5
+		EvoKit.tick(kit, delta, spin_rate, _evo_heat, streak_norm)
 	var mat: ShaderMaterial = w.get("evo_mat")
 	if mat != null:
 		mat.set_shader_parameter("surge", _evo_surge * _evo_surge)
+		mat.set_shader_parameter("heat", _evo_heat)
+		mat.set_shader_parameter("streak", streak_norm)
+	var paint: ShaderMaterial = w.get("evo_paint")
+	if paint != null:
+		paint.set_shader_parameter("heat", _evo_heat)
+		paint.set_shader_parameter("streak", streak_norm)
 	var trail: CPUParticles3D = w.get("evo_trail")
 	if trail != null and is_instance_valid(trail):
 		# A stream while moving, short puffs when standing still.
@@ -597,7 +622,7 @@ func request_inspect(long: bool) -> void:
 		return
 	if action_kind == "inspect":
 		return
-	if not evo_clip.is_empty() and _rng.randf() < 0.35:
+	if not evo_clip.is_empty() and _rng.randf() < 0.65:
 		_play(evo_clip, "inspect")
 		return
 	var options: Array = clips["inspects"]
@@ -665,6 +690,9 @@ func set_alive(on: bool) -> void:
 	alive = on
 	_cancel_action()
 	trigger_held = false
+	if not on:
+		_evo_streak = 0
+		_evo_heat = 0.0
 	pivot.visible = on
 	_arm_r.visible = on
 	_arm_l.visible = on and not is_melee()
@@ -1041,6 +1069,8 @@ func _fire(w: Dictionary) -> void:
 	_since_shot = 0.0
 	_bolt_kick_t = 0.0
 	_flash_t = 0.0
+	if int(w.get("evo", 0)) >= 1:
+		_evo_heat = minf(1.0, _evo_heat + 0.18)
 	if def.get("class", "") == "pistol" and int(w["ammo"]) == 0:
 		slide_locked = true
 	ammo_changed.emit()

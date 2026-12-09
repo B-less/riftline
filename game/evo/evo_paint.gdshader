@@ -1,8 +1,7 @@
 shader_type spatial;
-// Evo repaint: from level 5 the gun itself is repainted in the theme's livery
-// (pearl and silver with gold pinstripes, crimson with gold dragon scales,
-// black chrome with emerald scales, white-to-ice with gold feather chevrons).
-// Drawn as an overlay on the gun mesh; the glowing Evo skin is its next pass.
+// Blood Strike–style realistic Evo livery repaint (LV5+).
+// Combines directional brushed anodized metal, forged carbon-fiber weave,
+// recessed panel seams, and theme-specific metallic scales/chevrons.
 render_mode blend_mix, depth_draw_never, cull_back, specular_schlick_ggx;
 
 uniform float style = 0.0;      // 0 wolf, 1 dragon, 2 viper, 3 phoenix
@@ -10,76 +9,117 @@ uniform float coverage = 1.0;   // 0..1 how much of the gun is repainted
 uniform float gun_len = 0.8;
 uniform float z_front = -0.4;
 uniform float y_mid = 0.0;
+uniform float heat = 0.0;
+uniform float streak = 0.0;
 
 varying vec3 lp;
+varying vec3 ln;
 
 void vertex() {
 	lp = VERTEX;
+	ln = NORMAL;
 }
 
 vec3 studio(vec3 r) {
 	float y = r.y;
-	vec3 c = mix(vec3(0.16, 0.13, 0.1), mix(vec3(0.75), vec3(1.2), smoothstep(0.0, 0.8, y)), smoothstep(-0.12, 0.08, y));
-	c += vec3(1.5) * exp(-pow((y - 0.06) * 18.0, 2.0));
-	c += vec3(1.0) * exp(-pow((y - 0.55) * 7.0, 2.0)) * smoothstep(0.2, 0.9, abs(r.x));
+	vec3 sky = mix(vec3(0.14, 0.16, 0.2), mix(vec3(0.85, 0.9, 1.0), vec3(1.35), smoothstep(0.0, 0.8, y)), smoothstep(-0.1, 0.1, y));
+	vec3 c = mix(vec3(0.12, 0.1, 0.09), sky, smoothstep(-0.18, 0.08, y));
+	c += vec3(1.8) * exp(-pow((y - 0.05) * 20.0, 2.0));
+	c += vec3(1.1) * exp(-pow((y - 0.52) * 7.5, 2.0)) * smoothstep(0.15, 0.9, abs(r.x));
 	return c;
 }
 
 void fragment() {
 	float L = max(gun_len, 0.01);
 	float along = (lp.z - z_front) / L;      // 0 muzzle .. 1 stock
-	float h = (lp.y - y_mid) / L;            // height, in gun lengths
+	float h = (lp.y - y_mid) / L;            // height in gun lengths
+	vec3 p = lp / L;
+
+	// Directional brushed metal + forged carbon-fiber weave micro-detail.
+	float brush = sin(p.z * 260.0 + sin(p.y * 90.0) * 1.5) * 0.5 + 0.5;
+	vec2 cf_uv = vec2(p.z + p.y, p.z - p.y) * 95.0;
+	float cf_a = step(0.5, fract(cf_uv.x)) * (0.4 + 0.6 * sin(cf_uv.y * 6.2831));
+	float cf_b = step(0.5, fract(cf_uv.y)) * (0.4 + 0.6 * sin(cf_uv.x * 6.2831));
+	float carbon = mix(0.68, 1.08, max(cf_a, cf_b));
+
+	// Machined panel seams along the receiver.
+	float seam_z = 1.0 - smoothstep(0.0, 0.004, abs(fract(along * 4.5 + 0.2) - 0.5));
+	float seam_h = 1.0 - smoothstep(0.0, 0.0035, abs(h + 0.032));
+	float seam = clamp(max(seam_z * step(0.15, along), seam_h), 0.0, 1.0);
+
 	vec3 col;
-	float metal = 0.3;
-	float rough = 0.3;
+	float metal = 0.4;
+	float rough = 0.28;
 	float gold = 0.0;
+	vec3 accent = vec3(0.3, 0.7, 1.0);
+
 	if (style < 0.5) {
-		// Thunder Wolf: pearl white upper, polished silver lower, gold pinstripes.
-		col = mix(vec3(0.75, 0.78, 0.82), vec3(0.84, 0.86, 0.9), smoothstep(-0.06, -0.03, h));
-		metal = mix(0.95, 0.15, smoothstep(-0.06, -0.03, h));
-		float stripe = 1.0 - smoothstep(0.0, 0.004, abs(h + 0.045));
-		stripe += 1.0 - smoothstep(0.0, 0.0025, abs(h - 0.02));
+		// Thunder Wolf: satin pearl-ceramic upper, dark forged carbon lower, brushed gold inlays.
+		float upper = smoothstep(-0.055, -0.025, h);
+		vec3 dark_titanium = vec3(0.11, 0.13, 0.16) * carbon;
+		vec3 pearl_ceramic = vec3(0.86, 0.89, 0.94) * mix(0.95, 1.04, brush);
+		col = mix(dark_titanium, pearl_ceramic, upper);
+		metal = mix(0.82, 0.22, upper);
+		rough = mix(0.24, 0.3, upper);
+		float stripe = 1.0 - smoothstep(0.0, 0.0045, abs(h + 0.04));
+		stripe += (1.0 - smoothstep(0.0, 0.0028, abs(h - 0.018))) * step(0.12, along);
 		gold = clamp(stripe, 0.0, 1.0);
+		accent = vec3(0.3, 0.75, 1.0);
 	} else if (style < 1.5) {
-		// Blaze Dragon: crimson lacquer with gold-edged scales.
-		vec2 cell = vec2(along * 34.0, h * 34.0);
+		// Blaze Dragon: obsidian carbon base + metallic crimson dragon scales + forged gold rims.
+		vec2 cell = vec2(along * 32.0, h * 32.0);
 		cell.x += 0.5 * mod(floor(cell.y), 2.0);
-		vec2 f = fract(cell) - vec2(0.5, 0.2);
-		float d = length(f * vec2(1.0, 1.3));
-		col = mix(vec3(0.55, 0.05, 0.03), vec3(0.25, 0.02, 0.02), smoothstep(0.1, 0.5, d));
-		gold = smoothstep(0.4, 0.46, d) * (1.0 - smoothstep(0.5, 0.56, d));
-		metal = 0.6;
-		rough = 0.22;
+		vec2 f = fract(cell) - vec2(0.5, 0.22);
+		float d = length(f * vec2(1.0, 1.28));
+		vec3 scale_c = mix(vec3(0.62, 0.06, 0.04), vec3(0.14, 0.02, 0.02), smoothstep(0.1, 0.5, d));
+		float lower = smoothstep(-0.07, -0.02, h);
+		col = mix(vec3(0.08, 0.07, 0.075) * carbon, scale_c * mix(0.92, 1.08, brush), lower);
+		gold = smoothstep(0.42, 0.48, d) * (1.0 - smoothstep(0.51, 0.57, d)) * lower;
+		metal = mix(0.45, 0.72, lower);
+		rough = mix(0.34, 0.2, lower);
+		accent = vec3(1.0, 0.4, 0.08);
 	} else if (style < 2.5) {
-		// Venom Viper: black chrome with emerald diamond scales.
-		vec2 cell = vec2(along * 40.0 + h * 40.0, along * 40.0 - h * 40.0);
+		// Venom Viper: satin gunmetal carbon + hexagonal emerald anodized scales.
+		vec2 cell = vec2(along * 38.0 + h * 38.0, along * 38.0 - h * 38.0);
 		vec2 f = abs(fract(cell) - 0.5);
 		float d = max(f.x, f.y);
-		col = mix(vec3(0.02, 0.3, 0.14), vec3(0.03, 0.03, 0.035), smoothstep(0.3, 0.42, d));
-		gold = 0.0;
-		metal = 0.85;
-		rough = 0.15;
+		float scale_mask = 1.0 - smoothstep(0.28, 0.42, d);
+		col = mix(vec3(0.045, 0.055, 0.06) * carbon, vec3(0.04, 0.36, 0.16) * mix(0.9, 1.1, brush), scale_mask);
+		gold = (1.0 - smoothstep(0.0, 0.003, abs(h + 0.035))) * 0.7;
+		metal = mix(0.7, 0.9, scale_mask);
+		rough = mix(0.28, 0.16, scale_mask);
+		accent = vec3(0.35, 1.0, 0.25);
 	} else {
-		// Frost Phoenix: white melting into ice blue, gold feather chevrons.
-		col = mix(vec3(0.95, 0.97, 1.0), vec3(0.55, 0.78, 0.95), smoothstep(0.2, 0.95, along));
-		float chev = fract(along * 14.0 + abs(h) * 9.0);
-		gold = 1.0 - smoothstep(0.0, 0.06, abs(chev - 0.5));
-		gold *= step(0.08, along) * step(along, 0.75);
-		metal = 0.25;
-		rough = 0.25;
+		// Frost Phoenix: frosted titanium & glacier pearl with gold feather chevrons.
+		float grad = smoothstep(0.12, 0.92, along);
+		col = mix(vec3(0.94, 0.97, 1.0), vec3(0.42, 0.7, 0.92), grad) * mix(0.94, 1.05, brush);
+		float chev = fract(along * 13.0 + abs(h) * 8.5);
+		gold = (1.0 - smoothstep(0.0, 0.055, abs(chev - 0.5))) * step(0.08, along) * step(along, 0.78);
+		metal = mix(0.28, 0.65, grad);
+		rough = mix(0.26, 0.18, grad);
+		accent = vec3(0.45, 0.88, 1.0);
 	}
-	vec3 gold_c = vec3(1.0, 0.78, 0.33);
+
+	vec3 gold_c = vec3(1.0, 0.8, 0.36) * mix(0.9, 1.1, brush);
 	col = mix(col, gold_c, gold);
 	metal = mix(metal, 1.0, gold);
+	rough = mix(rough, 0.16, gold);
+	// Darken recessed panel seams.
+	col *= mix(1.0, 0.42, seam);
+	rough = mix(rough, 0.7, seam);
 
 	vec3 n_world = normalize((INV_VIEW_MATRIX * vec4(NORMAL, 0.0)).xyz);
 	vec3 v_world = normalize((INV_VIEW_MATRIX * vec4(VIEW, 0.0)).xyz);
 	vec3 env = studio(reflect(-v_world, n_world));
-	float fres = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 4.0);
+	float fres = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 3.6);
 
-	ALBEDO = col * mix(1.0, 0.4, metal);
-	METALLIC = metal * 0.5;
+	// Muzzle heat tint when firing rapidly.
+	float muzzle_heat = heat * (1.0 - smoothstep(0.0, 0.35, along));
+
+	ALBEDO = col * mix(1.0, 0.38, metal);
+	METALLIC = metal * 0.65;
 	ROUGHNESS = rough;
-	EMISSION = mix(env * (0.03 + 0.35 * fres), env * col, metal) * mix(0.3, 0.5, metal);
+	EMISSION = mix(env * (0.04 + 0.42 * fres), env * col, metal) * mix(0.32, 0.62, metal)
+		+ accent * (muzzle_heat * 0.55 + streak * fres * 0.35);
 	ALPHA = clamp(coverage, 0.0, 1.0);
 }

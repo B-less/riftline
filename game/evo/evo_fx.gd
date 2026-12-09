@@ -399,10 +399,11 @@ func summon_world(pos: Vector3, gun: String, size: float, duration: float) -> vo
 ## sit under the camera so the animal faces you).
 func summon_view(parent: Node3D, offset: Vector3, gun: String, size: float, duration: float) -> void:
 	# Close to the eye the particles overlap a lot, so draw it fainter and thinner.
-	var s := make_spirit(gun, size, false, 0.5)
+	var s := make_spirit(gun, size, false, 0.56)
 	parent.add_child(s)
-	s.position = offset
-	_spirits.append({"node": s, "t": 0.0, "dur": duration, "world": false, "base": offset, "size": size})
+	var origin := Vector3(0.05, -0.02, -0.74)
+	s.position = origin
+	_spirits.append({"node": s, "t": 0.0, "dur": duration, "world": false, "origin": origin, "base": offset, "size": size})
 	if sfx != null:
 		sfx.play("evo_summon", -3.0, 0.02)
 
@@ -519,7 +520,12 @@ func _update_spirits(delta: float) -> void:
 					node.global_basis = Basis.looking_at(-to_cam.normalized(), Vector3.UP).scaled(node.scale)
 		else:
 			var base_v: Vector3 = sp["base"]
-			node.position = base_v + Vector3(sin(t * 1.3) * 0.02, sin(t * 2.0) * 0.012, 0)
+			var origin_v: Vector3 = sp.get("origin", base_v)
+			var u := clampf(t / 0.55, 0.0, 1.0)
+			var ease_u := 1.0 - pow(1.0 - u, 3.0)
+			var pos_v := origin_v.lerp(base_v, ease_u)
+			node.position = pos_v + Vector3(sin(t * 1.45) * 0.018, sin(t * 2.2) * 0.012, 0.0)
+			node.rotation_degrees = Vector3(sin(t * 1.3) * 3.0, -14.0 * ease_u + sin(t * 1.1) * 4.5, 0.0)
 		if t >= dur:
 			node.queue_free()
 			_spirits.remove_at(i)

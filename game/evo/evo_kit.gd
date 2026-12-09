@@ -66,7 +66,9 @@ static func build(gun: String, level: int, glb: Node3D, mag_node: Node3D = null,
 	kit.name = "EvoKit"
 	var crystal_mat := _crystal_mat(th["a"])
 	_glow = th["a"]
-	var b := _Builder.new(STYLE[animal], crystal_mat, _all_mats(_glow))
+	var per_kit := optic != ""
+	var kit_mats := _all_mats(_glow, per_kit)
+	var b := _Builder.new(STYLE[animal], crystal_mat, kit_mats)
 	var flex: Array = []
 
 	var M: Vector3 = a["muzzle"]
@@ -85,7 +87,7 @@ static func build(gun: String, level: int, glb: Node3D, mag_node: Node3D = null,
 		b.strip("trim", Vector3(x, T.y + 0.012, (rec_front + rec_back) * 0.5 + 0.01), rec_back - rec_front - 0.03, 0.004, 0.003)
 		b.crystal(Transform3D(Basis.from_euler(Vector3(0, deg_to_rad(sx * 90.0), 0)), Vector3(x + sx * 0.004, T.y + 0.03, T.z - 0.05)), 0.026, 0.007, 6, Vector3(sx, 0, 0))
 
-	# --- Level 3: armour plates ---------------------------------------------
+	# --- Level 3: armour plates & holographic kill counter -----------------
 	if level >= 3:
 		var hg_front := M.z + 0.055
 		var hg_back := lerpf(M.z, T.z, 0.62)
@@ -114,7 +116,7 @@ static func build(gun: String, level: int, glb: Node3D, mag_node: Node3D = null,
 	# --- Level 4: crystal magazine plates -------------------------------------
 	if level >= 4 and a.has("mag"):
 		var G: Vector3 = a["mag"]
-		var mb := _Builder.new(STYLE[animal], crystal_mat, _all_mats(_glow))
+		var mb := _Builder.new(STYLE[animal], crystal_mat, kit_mats)
 		for sx in [-1.0, 1.0]:
 			var c := G + Vector3(sx * 0.016, -0.065, 0.0)
 			mb.plate("dark", c, 0.045, 0.06, 0.003, 0.01)
@@ -126,15 +128,16 @@ static func build(gun: String, level: int, glb: Node3D, mag_node: Node3D = null,
 		else:
 			kit.add_child(mag_piece)
 
-	# --- Level 5: the animal head on the muzzle ---------------------------------
+	# --- Level 5: the animal head on the muzzle + rotating energy core ---------
 	var head_top := 0.04
 	if level >= 5:
 		var rise_max := (S.y - M.y) + 0.012
 		head_top = _head(b, animal, M, rise_max)
+		_build_core(kit, animal, crystal_mat, kit_mats, Vector3(-xw - 0.009, T.y + 0.032, T.z - 0.048), level)
 
 	# --- Level 6: ears / horns / wings / hood (flexing) ------------------------
 	if level >= 6:
-		_big_pieces(b, kit, flex, animal, crystal_mat, M, T, xw, zb, head_top, level)
+		_big_pieces(b, kit, flex, animal, crystal_mat, kit_mats, M, T, xw, zb, head_top, level)
 
 	# --- Level 7: crown crystals, glowing core, tail blades --------------------
 	if level >= 7:
@@ -146,12 +149,17 @@ static func build(gun: String, level: int, glb: Node3D, mag_node: Node3D = null,
 			var ang := -20.0 - i * 18.0
 			b.blade("trim", Transform3D(Basis.from_euler(Vector3(deg_to_rad(ang), 0, 0)), Vector3(0, T.y + 0.01 - i * 0.012, zb - 0.01)), 0.07 - i * 0.012, 0.016, 0.004, -0.25)
 
+	# Holographic receiver kill counter (first-person viewmodel, LV3+).
+	if level >= 3 and optic != "":
+		_build_counter(b, kit, th["a"], th["b"], Vector3(-xw - 0.007, T.y + 0.052, T.z + 0.004))
+
 	var static_part := b.finish("EvoKitStatic")
 	kit.add_child(static_part)
 	# Themed sight (first-person only: third-person guns have no optic model).
 	if optic != "":
-		kit.add_child(_optic(animal, th["a"], th["b"], S, optic, crystal_mat, sight_lift(glb) if optic == "red_dot" else 0.0))
+		kit.add_child(_optic(animal, th["a"], th["b"], S, optic, crystal_mat, kit_mats, sight_lift(glb) if optic == "red_dot" else 0.0))
 	kit.set_meta("crystals", [crystal_mat])
+	kit.set_meta("mats", kit_mats.values())
 	kit.set_meta("flex", flex)
 	glb.add_child(kit)
 	return kit
@@ -181,13 +189,17 @@ static func set_flex(kit: Node3D, amount: float) -> void:
 		n.basis = Basis(f["axis"], deg_to_rad(float(f["angle"]) * amount))
 
 
-## Hide the tall flexing pieces while aiming down sights.
+## Hide the tall flexing pieces while aiming down sights, and dim the receiver counter.
 static func set_ads(kit: Node3D, ads: bool) -> void:
 	if kit == null or not is_instance_valid(kit):
 		return
 	for f: Dictionary in kit.get_meta("flex", []):
 		var holder := (f["node"] as Node3D).get_parent() as Node3D
 		holder.visible = not ads
+	var lbl: Label3D = kit.get_meta("counter", null)
+	if lbl != null and is_instance_valid(lbl):
+		var c: Color = kit.get_meta("counter_col", Color.WHITE)
+		lbl.modulate = Color(c.r, c.g, c.b, 0.2 if ads else 1.0)
 
 
 static func set_flare(kit: Node3D, amount: float) -> void:
@@ -195,6 +207,40 @@ static func set_flare(kit: Node3D, amount: float) -> void:
 		return
 	for m: ShaderMaterial in kit.get_meta("crystals", []):
 		m.set_shader_parameter("flare", amount)
+	for m: ShaderMaterial in kit.get_meta("mats", []):
+		m.set_shader_parameter("flare", amount)
+
+
+## Updates rotating energy core rings and reactive firing heat / killstreak glow.
+static func tick(kit: Node3D, delta: float, spin_rate: float, heat: float, streak: float) -> void:
+	if kit == null or not is_instance_valid(kit):
+		return
+	var rings: Array = kit.get_meta("core_rings", [])
+	if rings.size() >= 1 and is_instance_valid(rings[0]):
+		(rings[0] as Node3D).rotate_z(delta * spin_rate)
+	if rings.size() >= 2 and is_instance_valid(rings[1]):
+		(rings[1] as Node3D).rotate_z(-delta * spin_rate * 1.45)
+	var lbl: Label3D = kit.get_meta("counter", null)
+	if lbl != null and is_instance_valid(lbl):
+		lbl.scale = lbl.scale.lerp(Vector3.ONE, minf(1.0, delta * 10.0))
+	for m: ShaderMaterial in kit.get_meta("crystals", []):
+		m.set_shader_parameter("heat", heat)
+		m.set_shader_parameter("streak", streak)
+	for m: ShaderMaterial in kit.get_meta("mats", []):
+		m.set_shader_parameter("heat", heat)
+		m.set_shader_parameter("streak", streak)
+
+
+## Updates the built-in holographic kill counter on the receiver.
+static func set_kills(kit: Node3D, count: int, pulse: bool = false) -> void:
+	if kit == null or not is_instance_valid(kit):
+		return
+	var lbl: Label3D = kit.get_meta("counter", null)
+	if lbl == null or not is_instance_valid(lbl):
+		return
+	lbl.text = "%02d" % mini(maxi(count, 0), 99)
+	if pulse:
+		lbl.scale = Vector3.ONE * 1.42
 
 
 # ==============================================================================
@@ -256,11 +302,11 @@ static func _head(b: _Builder, animal: String, M: Vector3, rise_max: float) -> f
 
 ## Level 6 sculpts. Each side is its own node so it can flex open.
 static func _big_pieces(_b_static: _Builder, kit: Node3D, flex: Array, animal: String, crystal_mat: ShaderMaterial,
-		M: Vector3, T: Vector3, xw: float, zb: float, head_top: float, level: int) -> void:
+		kit_mats: Dictionary, M: Vector3, T: Vector3, xw: float, zb: float, head_top: float, level: int) -> void:
 	var hl: float = float(HEADS[animal]["len"])
 	# Tall pieces on top of the head (ears, horns, crest) fold away when aiming
 	# down sights so they never block the view.
-	var b := _Builder.new(STYLE[animal], crystal_mat, _all_mats(_glow))
+	var b := _Builder.new(STYLE[animal], crystal_mat, kit_mats)
 	var top_node := _side_node(kit, flex, Vector3.ZERO, Vector3(1, 0, 0), 0.0)
 	var head_back := M.z + 0.004 + hl
 	match animal:
@@ -271,7 +317,7 @@ static func _big_pieces(_b_static: _Builder, kit: Node3D, flex: Array, animal: S
 				b.blade("plate", Transform3D(Basis.from_euler(Vector3(deg_to_rad(-55.0), deg_to_rad(sx * 18.0), 0)), Vector3(sx * 0.0135, M.y + head_top * 0.9 + 0.002, head_back - 0.028)), 0.036, 0.011, 0.004, 0.15)
 				# Mane: blades sweeping back along the gun, flaring out on reloads.
 				var mane := _side_node(kit, flex, Vector3(sx * (xw + 0.006), M.y + 0.012, head_back), Vector3(0, 0, 1), sx * -28.0)
-				var mb := _Builder.new(STYLE[animal], crystal_mat, _all_mats(_glow))
+				var mb := _Builder.new(STYLE[animal], crystal_mat, kit_mats)
 				for i in 4:
 					var key := "trim" if i % 2 == 0 else "dark"
 					mb.blade(key, Transform3D(Basis.from_euler(Vector3(deg_to_rad(-6.0 + i * 9.0), deg_to_rad(sx * 6.0), 0)), Vector3(0, 0.012 - i * 0.01, 0)), 0.12 - i * 0.015, 0.016, 0.004, 0.18)
@@ -282,7 +328,7 @@ static func _big_pieces(_b_static: _Builder, kit: Node3D, flex: Array, animal: S
 				b.blade("dark", Transform3D(Basis.from_euler(Vector3(deg_to_rad(-12.0), deg_to_rad(sx * 30.0), 0)), Vector3(sx * 0.018, M.y + head_top * 0.5, head_back - 0.02)), 0.05, 0.01, 0.004, 0.25)
 				# Wings on the receiver.
 				var wing := _side_node(kit, flex, Vector3(sx * (xw + 0.006), T.y + 0.06, T.z - 0.06), Vector3(0, 0, 1), sx * -24.0)
-				var wb := _Builder.new(STYLE[animal], crystal_mat, _all_mats(_glow))
+				var wb := _Builder.new(STYLE[animal], crystal_mat, kit_mats)
 				for i in 4:
 					var key := "trim" if i == 0 else ("plate" if i % 2 == 1 else "dark")
 					wb.blade(key, Transform3D(Basis.from_euler(Vector3(deg_to_rad(-35.0 + i * 14.0), deg_to_rad(sx * 14.0), deg_to_rad(sx * -10.0))), Vector3(0, 0, i * 0.004)), 0.15 - i * 0.022, 0.024 - i * 0.003, 0.004, 0.3)
@@ -292,7 +338,7 @@ static func _big_pieces(_b_static: _Builder, kit: Node3D, flex: Array, animal: S
 			for sx in [-1.0, 1.0]:
 				# Hood: big fanned plates that open like a cobra's hood.
 				var hood := _side_node(kit, flex, Vector3(sx * (xw + 0.004), M.y + 0.004, lerpf(M.z, T.z, 0.62)), Vector3(0, 1, 0), sx * 32.0)
-				var hb := _Builder.new(STYLE[animal], crystal_mat, _all_mats(_glow))
+				var hb := _Builder.new(STYLE[animal], crystal_mat, kit_mats)
 				var oval := PackedVector2Array()
 				for i in 20:
 					var t := TAU * float(i) / 20.0
@@ -320,7 +366,7 @@ static func _big_pieces(_b_static: _Builder, kit: Node3D, flex: Array, animal: S
 			# Wings on the stock.
 			for sx in [-1.0, 1.0]:
 				var wing := _side_node(kit, flex, Vector3(sx * (xw + 0.006), T.y + 0.05, T.z + 0.06), Vector3(0, 0, 1), sx * -22.0)
-				var wb := _Builder.new(STYLE[animal], crystal_mat, _all_mats(_glow))
+				var wb := _Builder.new(STYLE[animal], crystal_mat, kit_mats)
 				for i in 5:
 					var key := "plate" if i % 2 == 0 else "trim"
 					wb.blade(key, Transform3D(Basis.from_euler(Vector3(deg_to_rad(-50.0 + i * 13.0), deg_to_rad(sx * 10.0), deg_to_rad(sx * -12.0))), Vector3(0, 0, i * 0.006)), 0.16 - i * 0.02, 0.02, 0.004, 0.25)
@@ -331,11 +377,73 @@ static func _big_pieces(_b_static: _Builder, kit: Node3D, flex: Array, animal: S
 	top_node.add_child(b.finish("Top"))
 
 
+## Rotating gyroscope energy core mounted on the side of the receiver (LV5+).
+static func _build_core(kit: Node3D, animal: String, crystal_mat: ShaderMaterial, kit_mats: Dictionary, pos: Vector3, level: int) -> void:
+	var core := Node3D.new()
+	core.name = "EvoCore"
+	core.position = pos
+	core.rotation_degrees = Vector3(0.0, -90.0, 0.0)
+	kit.add_child(core)
+
+	var r_outer := 0.019 if level >= 7 else 0.0155
+	var tilt_a := Node3D.new()
+	tilt_a.rotation_degrees = Vector3(18.0, 0.0, 0.0)
+	core.add_child(tilt_a)
+	var ba := _Builder.new(STYLE[animal], crystal_mat, kit_mats)
+	ba.ring("trim", Transform3D.IDENTITY, r_outer, 0.0032, 0.0022, 16)
+	ba.crystal(Transform3D(Basis.IDENTITY, Vector3(r_outer, 0.0, 0.0)), 0.008, 0.0024, 4)
+	ba.crystal(Transform3D(Basis.IDENTITY, Vector3(-r_outer, 0.0, 0.0)), 0.008, 0.0024, 4)
+	var ring_a := ba.finish("RingA")
+	tilt_a.add_child(ring_a)
+
+	var tilt_b := Node3D.new()
+	tilt_b.rotation_degrees = Vector3(-18.0, 14.0, 0.0)
+	core.add_child(tilt_b)
+	var bb := _Builder.new(STYLE[animal], crystal_mat, kit_mats)
+	bb.ring("dark", Transform3D.IDENTITY, r_outer * 0.74, 0.0028, 0.002, 14)
+	bb.crystal(Transform3D(Basis.IDENTITY, Vector3(0.0, r_outer * 0.74, 0.0)), 0.007, 0.0022, 4)
+	var ring_b := bb.finish("RingB")
+	tilt_b.add_child(ring_b)
+
+	kit.set_meta("core_rings", [ring_a, ring_b])
+
+
+## Built-in holographic kill counter on the receiver left side (first-person viewmodel, LV3+).
+static func _build_counter(b: _Builder, kit: Node3D, col_a: Color, col_b: Color, pos: Vector3) -> void:
+	var panel_rot := Basis.from_euler(Vector3(0.0, deg_to_rad(12.0), 0.0))
+	b.box("dark", Transform3D(panel_rot, pos), Vector3(0.0035, 0.015, 0.028))
+	b.box("trim", Transform3D(panel_rot, pos + Vector3(0.001, 0.0075, 0.0)), Vector3(0.004, 0.0022, 0.03))
+	b.box("trim", Transform3D(panel_rot, pos + Vector3(0.001, -0.0075, 0.0)), Vector3(0.004, 0.0022, 0.03))
+	var lbl := Label3D.new()
+	lbl.name = "KillCounter"
+	lbl.text = "00"
+	var font_res := load("res://assets/fonts/Rajdhani-Bold.ttf")
+	if font_res is Font:
+		lbl.font = font_res
+	lbl.font_size = 38
+	lbl.pixel_size = 0.00034
+	lbl.shaded = false
+	lbl.double_sided = false
+	lbl.no_depth_test = false
+	lbl.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var glow_col := col_b.lerp(Color.WHITE, 0.35)
+	lbl.modulate = glow_col
+	lbl.outline_modulate = col_a.darkened(0.55)
+	lbl.outline_size = 5
+	lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	lbl.position = pos + Vector3(-0.0028, 0.0, 0.0)
+	lbl.rotation_degrees = Vector3(0.0, -78.0, 0.0)
+	kit.add_child(lbl)
+	kit.set_meta("counter", lbl)
+	kit.set_meta("counter_col", glow_col)
+
+
 ## Special sight for a skin: a dressed-up red dot (frame, fins, gems and a
 ## themed reticle) or a dressed-up sniper scope (gold bands, fins, gems).
 ## `S` is the scope rail point in .glb space.
-static func _optic(animal: String, a: Color, bcol: Color, S: Vector3, optic: String, crystal_mat: ShaderMaterial, lift: float = 0.0) -> Node3D:
-	var b := _Builder.new(STYLE[animal], crystal_mat, _all_mats(_glow))
+static func _optic(animal: String, a: Color, bcol: Color, S: Vector3, optic: String, crystal_mat: ShaderMaterial, kit_mats: Dictionary, lift: float = 0.0) -> Node3D:
+	var b := _Builder.new(STYLE[animal], crystal_mat, kit_mats)
 	var root := Node3D.new()
 	root.name = "EvoOptic"
 	if optic == "red_dot":
@@ -425,7 +533,7 @@ static func build_skin_optic(skin: String, glb: Node3D, optic: String) -> Node3D
 	var a := Color(1.0, 0.35, 0.05)
 	var bcol := Color(1.0, 0.8, 0.3)
 	_glow = a
-	var n := _optic(skin, a, bcol, an["scope"], optic, _crystal_mat(a), sight_lift(glb) if optic == "red_dot" else 0.0)
+	var n := _optic(skin, a, bcol, an["scope"], optic, _crystal_mat(a), _all_mats(_glow), sight_lift(glb) if optic == "red_dot" else 0.0)
 	glb.add_child(n)
 	return n
 
@@ -555,10 +663,11 @@ static func mat(key: String, glow: Color = Color.BLACK) -> Material:
 	return m
 
 
-static func _all_mats(glow: Color = Color.BLACK) -> Dictionary:
+static func _all_mats(glow: Color = Color.BLACK, uncached: bool = false) -> Dictionary:
 	var d := {}
 	for k: String in FINISH.keys():
-		d[k] = mat(k, glow)
+		var m := mat(k, glow)
+		d[k] = m.duplicate() if uncached else m
 	return d
 
 
@@ -790,6 +899,28 @@ class _Builder:
 			_quad(key, xf * (p0 + Vector3(0, 0, -h)), xf * (p1 + Vector3(0, 0, -h)), xf * (p1 + Vector3(0, 0, h)), xf * (p0 + Vector3(0, 0, h)), n)
 			# End caps (rings show as solid discs from outside only at the rims).
 			tri(key, xf * Vector3(0, 0, -h), xf * (p0 + Vector3(0, 0, -h)), xf * (p1 + Vector3(0, 0, -h)), -(xf.basis * Vector3(0, 0, 1)).normalized())
+
+	## Hollow open ring around local Z (for rotating energy cores).
+	func ring(k: String, xf: Transform3D, radius: float, width: float, thick: float, sides: int = 16) -> void:
+		var key := _key(k)
+		var ro := radius + width * 0.5
+		var ri := maxf(0.001, radius - width * 0.5)
+		var h := thick * 0.5
+		var nz := (xf.basis * Vector3(0, 0, 1)).normalized()
+		for i in sides:
+			var a0 := TAU * float(i) / sides
+			var a1 := TAU * float(i + 1) / sides
+			var c0 := Vector3(cos(a0), sin(a0), 0.0)
+			var c1 := Vector3(cos(a1), sin(a1), 0.0)
+			var no := (xf.basis * (c0 + c1) * 0.5).normalized()
+			var o0 := c0 * ro
+			var o1 := c1 * ro
+			var i0 := c0 * ri
+			var i1 := c1 * ri
+			_quad(key, xf * (o0 + Vector3(0, 0, -h)), xf * (o1 + Vector3(0, 0, -h)), xf * (o1 + Vector3(0, 0, h)), xf * (o0 + Vector3(0, 0, h)), no)
+			_quad(key, xf * (i0 + Vector3(0, 0, h)), xf * (i1 + Vector3(0, 0, h)), xf * (i1 + Vector3(0, 0, -h)), xf * (i0 + Vector3(0, 0, -h)), -no)
+			_quad(key, xf * (i0 + Vector3(0, 0, h)), xf * (o0 + Vector3(0, 0, h)), xf * (o1 + Vector3(0, 0, h)), xf * (i1 + Vector3(0, 0, h)), nz)
+			_quad(key, xf * (o0 + Vector3(0, 0, -h)), xf * (i0 + Vector3(0, 0, -h)), xf * (i1 + Vector3(0, 0, -h)), xf * (o1 + Vector3(0, 0, -h)), -nz)
 
 	## Gold filigree: a flat spiral curl in the local (z, y) plane.
 	func curl(k: String, xf: Transform3D, radius: float, turns: float, width: float, thick: float) -> void:
