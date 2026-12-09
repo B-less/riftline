@@ -1734,6 +1734,9 @@ class TouchHUD extends CanvasLayer:
 		_crosshair.set_anchors_preset(Control.PRESET_FULL_RECT)
 		_crosshair.draw.connect(_draw_crosshair)
 		add_child(_crosshair)
+		# Drawn first, so the sniper scope's black surround sits UNDER the
+		# joystick and buttons instead of covering them.
+		move_child.call_deferred(_crosshair, 0)
 
 	func _draw_crosshair() -> void:
 		var c := _crosshair.size * 0.5
