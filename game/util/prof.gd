@@ -16,9 +16,13 @@ static func add(key: String, usec: int) -> void:
 	_sum[key] = int(_sum.get(key, 0)) + usec
 
 
-## Call once per frame (from the HUD). Returns e.g. "bots 41 • anim 22 • player 9".
-static func report() -> String:
+## Call once per frame (from the HUD), even when the text isn't refreshed.
+static func tick() -> void:
 	_frames += 1
+
+
+## Biggest costs in ms per frame, e.g. "bots 4 • anim 2 • player 1".
+static func report() -> String:
 	var now := Time.get_ticks_msec()
 	if _window_start == 0:
 		_window_start = now

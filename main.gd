@@ -1540,16 +1540,43 @@ class VirtualJoystick extends Control:
 		var r := config.joystick_outer_radius
 		var knob_r := config.joystick_knob_radius
 		var alpha := 0.72 if active_finger != -1 else 0.34
-
-		draw_circle(_anchor_pos, r, Color(0.06, 0.08, 0.10, alpha * 0.45))
-		draw_arc(_anchor_pos, r, 0.0, TAU, 40, Color(0.75, 0.85, 0.95, alpha), 2.0, true)
+		# Pre-drawn discs: 3 draw calls instead of ~11 (anti-aliased arcs).
+		if _base_tex == null or not is_equal_approx(_base_r, r) or not is_equal_approx(_knob_r, knob_r):
+			_base_r = r
+			_knob_r = knob_r
+			_base_tex = _disc_tex(r, Color(0.06, 0.08, 0.10, 0.45), Color(0.75, 0.85, 0.95, 1.0), 2.0)
+			_knob_tex = _disc_tex(knob_r, Color(1, 1, 1, 1), Color(0.1, 0.12, 0.15, 0.75), 2.0)
+		var bs := _base_tex.get_size()
+		draw_texture_rect(_base_tex, Rect2(_anchor_pos - bs * 0.5, bs), false, Color(1, 1, 1, alpha))
 
 		var sprint_color := Color(1.0, 0.72, 0.24, 0.92) if is_tac_sprint else (Color(0.35, 0.92, 0.62, 0.85) if is_sprint else Color(0.8, 0.85, 0.9, alpha * 0.65))
-		draw_arc(_anchor_pos, r * config.joystick_sprint_threshold, -PI * 0.8, -PI * 0.2, 20, sprint_color, 3.0 if is_sprint else 1.5, true)
+		draw_arc(_anchor_pos, r * config.joystick_sprint_threshold, -PI * 0.8, -PI * 0.2, 20, sprint_color, 3.0 if is_sprint else 1.5, false)
 
 		var knob_col := Color(0.95, 0.72, 0.30, 0.85) if is_tac_sprint else Color(0.88, 0.92, 0.98, alpha + 0.18)
-		draw_circle(_knob_pos, knob_r, knob_col)
-		draw_arc(_knob_pos, knob_r, 0.0, TAU, 28, Color(0.1, 0.12, 0.15, 0.75), 2.0, true)
+		var ks := _knob_tex.get_size()
+		draw_texture_rect(_knob_tex, Rect2(_knob_pos - ks * 0.5, ks), false, knob_col)
+
+	var _base_tex: ImageTexture
+	var _knob_tex: ImageTexture
+	var _base_r := 0.0
+	var _knob_r := 0.0
+
+	## Smooth filled circle with a ring, rasterised once on the CPU.
+	static func _disc_tex(radius: float, fill: Color, ring: Color, ring_w: float) -> ImageTexture:
+		var n := int(ceil(radius * 2.0 + 4.0))
+		var img := Image.create(n, n, false, Image.FORMAT_RGBA8)
+		var c := Vector2(n, n) * 0.5
+		for y in n:
+			for x in n:
+				var d := Vector2(x + 0.5, y + 0.5).distance_to(c)
+				var fa := clampf(radius - d + 0.5, 0.0, 1.0) * fill.a
+				var ra := clampf(ring_w * 0.5 - absf(d - (radius - ring_w * 0.5)) + 0.5, 0.0, 1.0) * ring.a
+				var oa := ra + fa * (1.0 - ra)
+				if oa <= 0.001:
+					continue
+				var rgb := (Vector3(ring.r, ring.g, ring.b) * ra + Vector3(fill.r, fill.g, fill.b) * fa * (1.0 - ra)) / oa
+				img.set_pixel(x, y, Color(rgb.x, rgb.y, rgb.z, oa))
+		return ImageTexture.create_from_image(img)
 
 
 class TouchActionButton extends Control:
@@ -1564,8 +1591,29 @@ class TouchActionButton extends Control:
 	var active_finger: int = -1
 	var is_pressed_state: bool = false
 	var is_toggled_on: bool = false
-	var edit_mode: bool = false
+	var edit_mode: bool = false:
+		set(v):
+			edit_mode = v
+			_refresh_mat()
 	var is_selected_in_editor: bool = false
+	# Pre-drawn look (normal / pressed / toggled) in a shared texture: one draw
+	# call instead of ~9 (circles, anti-aliased arcs and icon strokes). On weak
+	# tablets the HUD's draw calls cost more CPU than the whole 3D scene.
+	var painter: bool = false
+	var baked_tex: Texture2D
+	var baked_regions: Array = []
+	var baked_size := Vector2.ZERO
+	static var _premul_mat: CanvasItemMaterial
+
+	func _use_baked() -> bool:
+		return not painter and not edit_mode and baked_tex != null and baked_size.is_equal_approx(size) and baked_regions.size() == 3
+
+	func _refresh_mat() -> void:
+		if _premul_mat == null:
+			_premul_mat = CanvasItemMaterial.new()
+			_premul_mat.blend_mode = CanvasItemMaterial.BLEND_MODE_PREMULT_ALPHA
+		material = _premul_mat if _use_baked() else null
+		queue_redraw()
 	var normalized_pos: Vector2 = Vector2(0.8, 0.7)
 	var button_scale: float = 1.0
 
@@ -1583,7 +1631,7 @@ class TouchActionButton extends Control:
 		size = base_size * button_scale
 		var center := Vector2(normalized_pos.x * viewport_size.x, normalized_pos.y * viewport_size.y)
 		position = center - size * 0.5
-		queue_redraw()
+		_refresh_mat()
 
 	func set_pressed_finger(finger_index: int) -> void:
 		active_finger = finger_index
@@ -1606,6 +1654,11 @@ class TouchActionButton extends Control:
 	func _draw() -> void:
 		var center := size * 0.5
 		var radius := minf(size.x, size.y) * 0.46
+		if _use_baked():
+			var st := 1 if is_pressed_state else (2 if is_toggled_on else 0)
+			draw_texture_rect_region(baked_tex, Rect2(Vector2.ZERO, size), baked_regions[st])
+			_sync_caption.call_deferred()
+			return
 
 		var fill := Color(0.08, 0.10, 0.13, 0.58)
 		var border := Color(0.82, 0.87, 0.94, 0.52)
@@ -1628,10 +1681,33 @@ class TouchActionButton extends Control:
 		_draw_icon(center, k, ic)
 		# Small caption under the icon (grenade count etc.)
 		var font := get_theme_default_font()
-		var cap := _caption()
+		var cap := "" if painter else _caption()
 		if cap != "":
 			var fs := int(round(13.0 * button_scale))
 			draw_string(font, Vector2(0.0, center.y + radius * 0.78), cap, HORIZONTAL_ALIGNMENT_CENTER, size.x, fs, Color(1, 1, 1, 0.8))
+
+	var _cap_label: Label
+
+	## Caption (grenade count) as a child label: the baked look is drawn with
+	## premultiplied blending, which text can't share.
+	func _sync_caption() -> void:
+		var cap := _caption() if _use_baked() else ""
+		if cap == "" and _cap_label == null:
+			return
+		if _cap_label == null:
+			_cap_label = Label.new()
+			_cap_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			_cap_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			_cap_label.use_parent_material = false
+			add_child(_cap_label)
+		_cap_label.visible = cap != ""
+		_cap_label.text = cap
+		var fs := int(round(13.0 * button_scale))
+		_cap_label.add_theme_font_size_override("font_size", fs)
+		_cap_label.add_theme_color_override("font_color", Color(1, 1, 1, 0.8))
+		var radius := minf(size.x, size.y) * 0.46
+		_cap_label.position = Vector2(0.0, size.y * 0.5 + radius * 0.78 - fs)
+		_cap_label.size = Vector2(size.x, fs * 1.4)
 
 	func _caption() -> String:
 		if action_id == "grenade":
@@ -1737,6 +1813,7 @@ class TouchHUD extends CanvasLayer:
 	var _joystick: VirtualJoystick
 	var _buttons: Dictionary = {}
 	var _ammo_prompt: Label
+	var _weapon_names: HBoxContainer
 	var _crosshair_key := Vector3(-1, -1, -1)
 	var _debug_t: float = 0.0
 	var _ammo_prompt_t: float = 0.0
@@ -1980,6 +2057,19 @@ class TouchHUD extends CanvasLayer:
 		_weapon_bar.add_theme_constant_override("separation", 6)
 		_weapon_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		add_child(_weapon_bar)
+		# Names drawn in a second row on top, so all boxes batch into one draw
+		# and all text into another (box/text/box/text cost a draw call each).
+		_weapon_names = HBoxContainer.new()
+		_weapon_names.name = "WeaponNames"
+		_weapon_names.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+		_weapon_names.offset_left = -300.0
+		_weapon_names.offset_right = 300.0
+		_weapon_names.offset_top = -92.0
+		_weapon_names.offset_bottom = -44.0
+		_weapon_names.alignment = BoxContainer.ALIGNMENT_CENTER
+		_weapon_names.add_theme_constant_override("separation", 6)
+		_weapon_names.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		add_child(_weapon_names)
 		_hp_label = Label.new()
 		_hp_label.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
 		_hp_label.offset_left = -215.0
@@ -2286,10 +2376,20 @@ class TouchHUD extends CanvasLayer:
 			return
 		for c in _weapon_bar.get_children():
 			c.queue_free()
+		for c in _weapon_names.get_children():
+			c.queue_free()
 		for s: Dictionary in weapons.slots():
 			var idx: int = s["idx"]
 			var b := Button.new()
-			b.text = String(s["short"])
+			var nm := Label.new()
+			nm.text = String(s["short"])
+			nm.custom_minimum_size = Vector2(104, 46)
+			nm.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			nm.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+			nm.add_theme_font_size_override("font_size", 16)
+			nm.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			nm.add_theme_color_override("font_color", Color(0.05, 0.05, 0.05) if idx == weapons.cur else Color(0.92, 0.94, 0.97))
+			_weapon_names.add_child(nm)
 			b.custom_minimum_size = Vector2(104, 46)
 			b.focus_mode = Control.FOCUS_NONE
 			b.add_theme_font_size_override("font_size", 16)
@@ -2626,7 +2726,59 @@ class TouchHUD extends CanvasLayer:
 		if _settings_panel.visible:
 			_settings_panel.position = (get_viewport().get_visible_rect().size - _settings_panel.size) * 0.5
 
+	## Pre-draws every button's three looks into one shared texture.
+	var _baking := false
+	func _bake_buttons() -> void:
+		if _baking or _buttons.is_empty():
+			return
+		_baking = true
+		var btns: Array = _buttons.values()
+		var cell := Vector2.ZERO
+		for b: TouchActionButton in btns:
+			cell = cell.max(b.size)
+		cell = (cell + Vector2(4, 4)).ceil()
+		var vp := SubViewport.new()
+		vp.disable_3d = true
+		vp.transparent_bg = true
+		vp.size = Vector2i(int(cell.x) * 3, int(cell.y) * btns.size())
+		vp.render_target_update_mode = SubViewport.UPDATE_ONCE
+		add_child(vp)
+		var sizes: Array = []
+		for i in btns.size():
+			var b: TouchActionButton = btns[i]
+			sizes.append(b.size)
+			for st in 3:
+				var p := TouchActionButton.new()
+				p.painter = true
+				p.action_id = b.action_id
+				p.label_text = b.label_text
+				p.accent_color = b.accent_color
+				p.button_scale = b.button_scale
+				p.is_pressed_state = st == 1
+				p.is_toggled_on = st == 2
+				p.position = Vector2(st * cell.x, i * cell.y)
+				vp.add_child(p)
+				p.size = b.size
+		await RenderingServer.frame_post_draw
+		await RenderingServer.frame_post_draw
+		var img := vp.get_texture().get_image()
+		vp.queue_free()
+		_baking = false
+		if img == null or img.is_empty():
+			return
+		var tex := ImageTexture.create_from_image(img)
+		for i in btns.size():
+			var b: TouchActionButton = btns[i]
+			if not is_instance_valid(b) or not b.size.is_equal_approx(sizes[i]):
+				continue
+			b.baked_tex = tex
+			b.baked_regions = [Rect2(Vector2(0, i * cell.y), b.size), Rect2(Vector2(cell.x, i * cell.y), b.size), Rect2(Vector2(cell.x * 2.0, i * cell.y), b.size)]
+			b.baked_size = b.size
+			b._refresh_mat()
+
 	func _set_edit_mode(enabled: bool) -> void:
+		if not enabled:
+			_bake_buttons.call_deferred()
 		_edit_mode = enabled
 		_edit_toolbar.visible = enabled
 		for id in _buttons.keys():
@@ -2672,6 +2824,7 @@ class TouchHUD extends CanvasLayer:
 			var btn: TouchActionButton = _buttons[id]
 			var entry: Dictionary = _layout_data.get(id, {"x": 0.8, "y": 0.7, "scale": 1.0})
 			btn.apply_layout(Vector2(entry["x"], entry["y"]), entry["scale"], vp)
+		_bake_buttons.call_deferred()
 		if _settings_panel != null and _settings_panel.visible:
 			_settings_panel.position = (vp - _settings_panel.size) * 0.5
 
@@ -2904,6 +3057,7 @@ class TouchHUD extends CanvasLayer:
 			_crosshair_key = ch_key
 			_crosshair.queue_redraw()
 
+		Prof.tick()
 		_debug_t -= delta
 		if _debug_t > 0.0:
 			return

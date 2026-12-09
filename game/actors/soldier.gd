@@ -201,11 +201,70 @@ func _build_gear(team_color: Color) -> void:
 		var glove := BoxMesh.new()
 		glove.size = Vector3(0.09, 0.1, 0.05)
 		_mesh(hand, glove, Vector3(0, 0.05, 0), Vector3.ZERO, _gear_mat(Color(0.1, 0.1, 0.09), 0.0, 0.9))
-	for g in _gear:
-		g.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	_skin_gear()
+
+
+## Bakes all the gear (helmet, vest, pouches, pack, belt, pads, gloves) into ONE
+## mesh skinned to the character's skeleton, coloured per vertex. Before this
+## every soldier cost ~10 extra draw calls and 7 bone attachments updated on
+## the CPU each frame; on weak tablets draw calls are the main CPU cost.
+func _skin_gear() -> void:
+	var st := SurfaceTool.new()
+	st.set_skin_weight_count(SurfaceTool.SKIN_4_WEIGHTS)
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var done: Array[Node] = []
+	var bones := PackedInt32Array([0, 0, 0, 0])
+	var weights := PackedFloat32Array([1.0, 0.0, 0.0, 0.0])
 	for ba in skeleton.get_children():
-		if ba is BoneAttachment3D:
-			_merge_children(ba as Node3D)
+		if not (ba is BoneAttachment3D):
+			continue
+		var bi := skeleton.find_bone((ba as BoneAttachment3D).bone_name)
+		if bi < 0:
+			continue
+		var rest := skeleton.get_bone_global_rest(bi)
+		bones[0] = bi
+		for c in ba.get_children():
+			if not (c is MeshInstance3D):
+				continue
+			var mi := c as MeshInstance3D
+			var col := Color(1, 1, 1)
+			var mat := mi.material_override as StandardMaterial3D
+			if mat != null:
+				col = mat.albedo_color
+				if mat.emission_enabled:
+					col = mat.emission.lightened(0.15)
+			var xf := rest * mi.transform
+			var arr := mi.mesh.surface_get_arrays(0)
+			var verts: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+			var norms: PackedVector3Array = arr[Mesh.ARRAY_NORMAL]
+			var idx = arr[Mesh.ARRAY_INDEX]
+			var order: PackedInt32Array = idx if idx != null and (idx as PackedInt32Array).size() > 0 else PackedInt32Array(range(verts.size()))
+			for i in order:
+				st.set_color(col)
+				st.set_normal((xf.basis * norms[i]).normalized())
+				st.set_bones(bones)
+				st.set_weights(weights)
+				st.add_vertex(xf * verts[i])
+		done.append(ba)
+	if done.is_empty():
+		return
+	var gm := StandardMaterial3D.new()
+	gm.vertex_color_use_as_albedo = true
+	gm.vertex_color_is_srgb = true
+	gm.roughness = 0.65
+	gm.metallic = 0.15
+	var mi := MeshInstance3D.new()
+	mi.name = "Gear"
+	mi.mesh = st.commit()
+	mi.material_override = gm
+	skeleton.add_child(mi)
+	mi.skeleton = NodePath("..")
+	mi.skin = skeleton.create_skin_from_rest_transforms()
+	for ba in done:
+		skeleton.remove_child(ba)
+		ba.queue_free()
+	_gear.clear()
+	_gear.append(mi)
 
 
 ## Merges a node's MeshInstance3D children into one mesh per material.
@@ -377,7 +436,22 @@ func _make_ik(root_bone: String, tip_bone: String, target: Node3D, magnet: Vecto
 
 
 ## Rifle shouldered: butt in the right shoulder pocket, barrel along the aim line.
+var _paused := false
+
+
 func _process(delta: float) -> void:
+	# Hidden soldiers (your own body outside emotes, the kill cam stand-in,
+	# far-away bots) skip animation and hand IK entirely: on 4-core A53
+	# tablets these were costing several ms a frame for nothing on screen.
+	if not is_visible_in_tree():
+		if not _paused:
+			_paused = true
+			_set_ik(false)
+		return
+	if _paused:
+		_paused = false
+		if lod == 0 and not ragdolled and gun_root != null and gun_root.visible and _knife_node == null:
+			_set_ik(true)
 	var _pt := Time.get_ticks_usec()
 	_tick_anim(delta)
 	Prof.add("anim", Time.get_ticks_usec() - _pt)

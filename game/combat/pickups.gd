@@ -143,6 +143,17 @@ func _add_gun(id: String, pos: Vector3, ammo: int, reserve: int, life: float, ho
 		"uid": _next_uid if _next_uid != "" else "g%d" % _uid_n})
 	_uid_n += 1
 	_next_uid = ""
+	_near_only(root)
+
+
+## Loot only draws within 35 m: each item is several draw calls, and on
+## weak tablets every draw call costs real CPU time.
+static func _near_only(root: Node3D) -> void:
+	for g in root.find_children("*", "GeometryInstance3D", true, false):
+		if g is Label3D:
+			continue
+		(g as GeometryInstance3D).visibility_range_end = 35.0
+		(g as GeometryInstance3D).visibility_range_end_margin = 3.0
 
 
 func _add_crate(pos: Vector3, home: bool = true) -> void:
@@ -173,6 +184,7 @@ func _add_crate(pos: Vector3, home: bool = true) -> void:
 	tag.modulate = Color(0.7, 1.0, 0.55)
 	tag.visible = false
 	root.add_child(tag)
+	_near_only(root)
 	items.append({"node": root, "kind": "ammo", "id": "", "ammo": 0, "reserve": 0,
 		"life": -1.0, "home": pos if home else Vector3.INF, "respawn": -1.0, "tag": tag,
 		"uid": _next_uid if _next_uid != "" else "a%d" % _uid_n})
@@ -453,3 +465,4 @@ func _add_misc(kind: String, pos: Vector3, value: int) -> void:
 		"uid": _next_uid if _next_uid != "" else "m%d" % _uid_n})
 	_uid_n += 1
 	_next_uid = ""
+	_near_only(root)

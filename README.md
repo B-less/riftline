@@ -81,6 +81,10 @@ MENU has sensitivity, FOV, gyro, animation intensity, graphics preset and the HU
 - **Warm-up behind the loading screen**: every effect, Evo skin, kit, lava camo, reticle and particle is drawn once while the loading bar shows, so nothing compiles mid-match.
 - Vulkan is not used on purpose: the Godot docs say ubershaders and pipeline precompilation don't apply to the Compatibility renderer, and older PowerVR GPUs (GE83xx) have shown broken 3D with Godot's Vulkan renderer.
 
+- **Draw calls are the main CPU cost on weak tablets** (MT8766: ~0.15 ms each in the GL driver). The HUD used to cost more draw calls than the whole 3D scene, so the touch buttons are pre-drawn into one shared texture, the joystick uses two pre-drawn discs, and the weapon table draws its boxes and names in two batches (220 → ~120 draw calls in a HopeLite match).
+- Soldier gear is one mesh skinned to the skeleton (was ~10 meshes on 7 bone attachments per soldier); hidden soldiers skip animation and IK; loot only draws within 35 m.
+- Low uses `surface_lite.gdshader` (no PBR, two texture reads, baked shade, per-vertex sun).
+
 ## Graphics presets
 Low / Medium / High in **MENU → Graphics**. On first launch the game measures your FPS and picks one automatically (saved to `user://graphics.cfg`).
 

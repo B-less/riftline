@@ -874,6 +874,8 @@ func set_status(t: String) -> void:
 
 func open(world_parent: Node3D) -> void:
 	visible = true
+	if _preview_soldier != null and is_instance_valid(_preview_soldier):
+		_preview_soldier.visible = true
 	if menu_cam.get_parent() == null:
 		world_parent.add_child(menu_cam)
 	menu_cam.current = true
@@ -889,6 +891,9 @@ func open(world_parent: Node3D) -> void:
 
 func close() -> void:
 	visible = false
+	# The preview soldier lives in its own viewport: hide it so it stops animating.
+	if _preview_soldier != null and is_instance_valid(_preview_soldier):
+		_preview_soldier.visible = false
 	if discovery != null and discovery.rooms_changed.is_connected(_refresh_rooms):
 		discovery.rooms_changed.disconnect(_refresh_rooms)
 
