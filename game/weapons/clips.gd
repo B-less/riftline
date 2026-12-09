@@ -550,6 +550,16 @@ static func throw_clip(lh_rest: Vector3) -> Dictionary:
 	}, [[0.04, "pin"], [0.12, "grenade_show"], [0.5, "throw_release"], [0.48, "swish"]])
 
 
+## Blood-crystal heal: the gun drops low and right while the left hand works,
+## then comes back up. (The hand itself is animated by BloodHeal.)
+static func heal_clip(length: float) -> Dictionary:
+	var low := Vector3(0.035, -0.055, 0.03)
+	var lr := Vector3(-9, 5, 12)
+	return clip("heal", length, {
+		"root": [k(0.0), k(0.3, low, lr, "out"), k(length - 0.4, low, lr), k(length, Z, Z)],
+	}, [[0.0, "cloth"], [length - 0.4, "cloth"]])
+
+
 # ==============================================================================
 # ACTION CYCLING (pump shotgun, bolt-action sniper) and shell loading
 # ==============================================================================

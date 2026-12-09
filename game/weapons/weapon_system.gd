@@ -32,6 +32,7 @@ signal weapon_changed(weapon_name: String)
 signal slots_changed   # the set of carried weapons changed (weapon table in the HUD)
 signal grenade_thrown(from: Vector3, velocity: Vector3)
 signal grenades_changed(count: int)
+signal heal_event(kind: String, amount: int)   # "cut", "freeze", "jab", "amount", "done", "cancel"
 ## For LAN play: every shot (start, end, weapon index).
 signal fired(from: Vector3, to: Vector3, weapon_idx: int)
 
@@ -116,6 +117,8 @@ const WALL_POS := Vector3(0.0, -0.04, 0.14)
 const WALL_ROT := Vector3(30, 10, 0)
 const ELBOW_R := Vector3(0.2, -0.36, 0.08)
 const ELBOW_L := Vector3(-0.25, -0.42, -0.02)
+const BloodHeal := preload("res://game/weapons/blood_heal.gd")
+var heal: Node3D   # BloodHeal
 
 var weapons: Array[Dictionary] = []
 var showcase_hidden: bool = false
@@ -208,6 +211,12 @@ func setup(p_player: Node3D, p_camera: Camera3D, p_world: Node, p_fx: Node, p_sf
 	for arm in [_arm_r, _arm_l]:
 		(arm as Node3D).get_node("cuff").visible = false
 		add_child(arm)
+	heal = BloodHeal.new()
+	heal.name = "BloodHeal"
+	add_child(heal)
+	heal.call("build", models)
+	heal.moment.connect(_on_heal_moment)
+	heal.healed.connect(func(n: int) -> void: heal_event.emit("amount", n))
 	_flash_light = OmniLight3D.new()
 	_flash_light.light_color = Color(1.0, 0.72, 0.4)
 	_flash_light.light_energy = 2.2
@@ -653,6 +662,35 @@ func select_weapon(idx: int) -> void:
 	_play(current()["clips"]["holster"], "holster")
 
 
+## Blood-crystal heal. Returns false if busy (switching, throwing...).
+func start_heal() -> bool:
+	if not alive or action_kind in ["holster", "equip", "first_draw", "throw", "heal"]:
+		return false
+	_cancel_action()
+	trigger_held = false
+	_play(Clips.heal_clip(float(BloodHeal.LENGTH)), "heal")
+	(current()["model"]["parts"]["lh"] as Node3D).visible = false
+	_arm_l.visible = true
+	heal.call("start")
+	return true
+
+
+func is_healing() -> bool:
+	return action_kind == "heal"
+
+
+func _on_heal_moment(n: String) -> void:
+	match n:
+		"cut":
+			_play_sound("heal_slice", -3.0)
+		"freeze":
+			_play_sound("evo_frost", -6.0)
+		"jab":
+			_play_sound("heal_jab", -2.0)
+			_play_sound("heal_drain", -8.0)
+	heal_event.emit(n, 0)
+
+
 func request_grenade() -> void:
 	if not alive or grenades_left <= 0:
 		return
@@ -769,6 +807,10 @@ func _cancel_action() -> void:
 		if is_melee():
 			_arm_l.visible = false
 			(current()["model"]["parts"]["lh"] as Node3D).visible = false
+	if action_kind == "heal":
+		heal.call("stop")
+		(current()["model"]["parts"]["lh"] as Node3D).visible = not is_melee()
+		heal_event.emit("cancel", 0)
 	action = {}
 	action_kind = ""
 
@@ -835,6 +877,9 @@ func _update_action(delta: float) -> void:
 		elif kind == "throw" and is_melee():
 			_arm_l.visible = false
 			(current()["model"]["parts"]["lh"] as Node3D).visible = false
+		elif kind == "heal":
+			heal.call("stop")
+			(current()["model"]["parts"]["lh"] as Node3D).visible = not is_melee()
 
 
 func _on_event(ev: String) -> void:
@@ -964,6 +1009,8 @@ func _process_body(delta: float) -> void:
 	_bolt_kick_t += delta
 	_cooldown = maxf(0.0, _cooldown - delta)
 	_update_action(delta)
+	if heal != null and bool(heal.get("active")):
+		heal.call("step", delta)
 	_update_weights(delta)
 	_update_fire(delta)
 	_update_recoil_recovery(delta)
@@ -1024,7 +1071,7 @@ func _update_weights(delta: float) -> void:
 	var scoped := is_scoped()
 	pivot.visible = not scoped and not showcase_hidden
 	_arm_r.visible = pivot.visible
-	_arm_l.visible = pivot.visible and (not melee or action_kind == "throw")
+	_arm_l.visible = pivot.visible and (not melee or action_kind == "throw" or action_kind == "heal")
 	var fov_target := float(current()["def"].get("scope_fov", 0.0)) if scoped else 0.0
 	player.camera_feel.fov_override = fov_target
 	player.set("scope_sens_mult", (fov_target / 78.0) if scoped else 1.0)
@@ -1043,8 +1090,8 @@ func _update_fire(delta: float) -> void:
 	if not trigger_held:
 		_shots_in_burst = 0
 		return
-	if action_kind == "inspect" or action_kind == "mantle":
-		_cancel_action()
+	if action_kind == "inspect" or action_kind == "mantle" or (action_kind == "heal" and pressed):
+		_cancel_action()   # shooting interrupts a heal
 	if action_kind != "":
 		return
 	if sprint_w > 0.35 or tac_w > 0.35 or wall_w > 0.7:
@@ -1306,7 +1353,11 @@ func _compose_parts(delta: float) -> void:
 
 func _update_arms() -> void:
 	var parts: Dictionary = current()["model"]["parts"]
-	_place_arm(_arm_r, ELBOW_R, (parts["rh"] as Node3D).get_node("wrist") as Node3D)
+	var rw := (parts["rh"] as Node3D).get_node("wrist") as Node3D
+	_place_arm(_arm_r, ELBOW_R, rw)
+	if action_kind == "heal" and bool(heal.get("active")):
+		_place_arm(_arm_l, ELBOW_L, heal.call("wrist") as Node3D)
+		return
 	if _arm_l.visible:
 		_place_arm(_arm_l, ELBOW_L, (parts["lh"] as Node3D).get_node("wrist") as Node3D)
 

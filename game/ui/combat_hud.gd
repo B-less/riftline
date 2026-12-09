@@ -443,10 +443,10 @@ func _build_br() -> void:
 
 	_heal_btn = _styled_button("HEAL", Color(0.85, 0.25, 0.25), false)
 	_heal_btn.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
-	_heal_btn.offset_left = 160.0
-	_heal_btn.offset_right = 260.0
-	_heal_btn.offset_top = -96.0
-	_heal_btn.offset_bottom = -50.0
+	_heal_btn.offset_left = 196.0
+	_heal_btn.offset_right = 316.0
+	_heal_btn.offset_top = -150.0
+	_heal_btn.offset_bottom = -102.0
 	_heal_btn.pressed.connect(func() -> void: game.call("use_med"))
 	_heal_btn.visible = false
 	add_child(_heal_btn)
@@ -554,13 +554,17 @@ func _show_result(title: String, sub: String, win: bool) -> void:
 
 
 func _update_br(br: Node) -> void:
-	var on := br != null and touch_hud.visible and not bool(game.get("in_lobby")) and not (touch_hud.get("_settings_panel") as Control).visible
+	var hud_on := touch_hud.visible and not bool(game.get("in_lobby")) and not (touch_hud.get("_settings_panel") as Control).visible
+	var on := br != null and hud_on
 	var alive := bool(game.get("alive"))
 	_armor_bar.visible = on and alive and int(game.get("armor")) > 0
 	_armor_bar.value = int(game.get("armor"))
+	# Heal button in every mode (2 per life outside Battle Royale).
 	var meds := int(game.get("meds"))
-	_heal_btn.visible = on and alive and meds > 0
-	_heal_btn.text = "HEAL x%d" % meds
+	var healing := bool(game.get("weapons").call("is_healing")) if game.get("weapons") != null else false
+	_heal_btn.visible = hud_on and alive and meds > 0 and int(game.get("mode")) != 0
+	_heal_btn.text = "HEALING..." if healing else "HEAL x%d" % meds
+	_heal_btn.disabled = healing or int(game.get("health")) >= 100
 	_map_btn.visible = on
 	if not on:
 		_map_panel.visible = false

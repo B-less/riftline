@@ -452,6 +452,22 @@ func _build_library() -> void:
 		{"type": "sine", "start": 0.08, "decay": 0.4, "gain": 0.25, "freq": 3136.0},
 		{"type": "noise", "attack": 0.01, "decay": 0.15, "gain": 0.25, "hp": 6000.0},
 	])
+	# Blood-crystal heal: palm slice, needle jab, crystal draining.
+	_lib["heal_slice"] = _synth(0.35, [
+		{"type": "noise", "attack": 0.02, "decay": 0.06, "gain": 0.6, "hp": 3500.0, "lp": 9000.0},
+		{"type": "sine", "attack": 0.01, "decay": 0.08, "gain": 0.25, "freq": 1800.0, "freq_end": 900.0},
+	])
+	_lib["heal_jab"] = _synth(0.45, [
+		{"type": "click", "gain": 0.5},
+		{"type": "noise", "decay": 0.04, "gain": 0.6, "lp": 1800.0},
+		{"type": "sine", "decay": 0.12, "gain": 0.5, "freq": 160.0, "freq_end": 70.0},
+		{"type": "sine", "start": 0.03, "decay": 0.2, "gain": 0.2, "freq": 1760.0},
+	])
+	_lib["heal_drain"] = _synth(1.0, [
+		{"type": "sine", "attack": 0.3, "hold": 0.3, "decay": 0.12, "gain": 0.3, "freq": 220.0, "freq_end": 660.0},
+		{"type": "sine", "attack": 0.3, "hold": 0.3, "decay": 0.12, "gain": 0.15, "freq": 440.0, "freq_end": 1320.0},
+		{"type": "noise", "attack": 0.2, "hold": 0.4, "decay": 0.1, "gain": 0.08, "lp": 1200.0},
+	])
 	_load_overrides()
 	call_deferred("_library_ready")
 

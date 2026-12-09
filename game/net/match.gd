@@ -149,6 +149,7 @@ func setup() -> void:
 	add_child(killcam)
 	killcam.skip_pressed.connect(skip_respawn)
 	weapons.fired.connect(func(_from: Vector3, to: Vector3, _idx: int) -> void: killcam.call("note_shot", player, to))
+	weapons.heal_event.connect(_on_heal_event)
 	weapons.hit_dealt.connect(func(target: Object, dmg: int, head: bool) -> void: killcam.call("record_dealt", target, dmg, head))
 
 
@@ -489,21 +490,47 @@ func add_armor(v: int) -> void:
 		_armor_srv[1] = armor
 
 
+## Blood-crystal heal: plays the animation; the med kit is used up at the
+## jab and health comes back while the crystal drains (45 HP). Shooting,
+## reloading, switching or throwing cancels it (no med used before the jab).
 func use_med() -> void:
-	if meds <= 0 or not alive or health >= 100:
+	if meds <= 0 or not alive or health >= 100 or weapons.call("is_healing"):
 		return
-	meds -= 1
-	if sfx != null:
-		sfx.play("cloth", 0.0)
-	hud_event.emit("meds", {})
-	if is_networked():
-		if mode == Mode.HOST:
-			_server_heal(1, 45)
-		else:
-			_net_heal.rpc_id(1, 45)
+	weapons.call("start_heal")
+
+
+var _heal_pending := 0
+
+func _on_heal_event(kind: String, amount: int) -> void:
+	match kind:
+		"jab":
+			meds = maxi(0, meds - 1)
+			hud_event.emit("meds", {})
+			hud_event.emit("heal", {"jab": true})
+		"amount":
+			if not alive:
+				return
+			if is_networked():
+				_heal_pending += amount
+				if _heal_pending >= 15:
+					_send_heal()
+			else:
+				health = mini(100, health + amount)
+				hud_event.emit("health", {"hp": health})
+		"done", "cancel":
+			_send_heal()
+			hud_event.emit("heal", {"end": true})
+
+
+func _send_heal() -> void:
+	if _heal_pending <= 0 or not is_networked():
+		_heal_pending = 0
 		return
-	health = mini(100, health + 45)
-	hud_event.emit("health", {"hp": health})
+	if mode == Mode.HOST:
+		_server_heal(1, _heal_pending)
+	else:
+		_net_heal.rpc_id(1, _heal_pending)
+	_heal_pending = 0
 
 
 @rpc("any_peer", "call_remote", "reliable")
@@ -714,6 +741,9 @@ func _spawn_local(pos: Vector3) -> void:
 	in_lobby = false
 	alive = true
 	health = 100
+	if br == null:
+		meds = 2   # two blood-crystal heals per life outside Battle Royale
+		hud_event.emit("meds", {})
 	_since_damage = 10.0
 	_respawn_t = -1.0
 	player.global_position = pos
