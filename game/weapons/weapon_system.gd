@@ -303,7 +303,13 @@ func _apply_evo(w: Dictionary) -> void:
 	# Armour kit on the gun (and crystal plates on the magazine).
 	if mesh != null:
 		var glb: Node3D = mesh.owner if mesh.owner is Node3D else mesh.get_parent()
-		w["evo_kit"] = EvoKit.rebuild(id, lv, glb, (model["parts"] as Dictionary).get("mag"))
+		w["evo_kit"] = EvoKit.rebuild(id, lv, glb, (model["parts"] as Dictionary).get("mag"), String(def.get("optic", "")) if lv >= 1 else "")
+		# The themed reticle replaces the plain red dot.
+		var body: Node3D = (model["parts"] as Dictionary).get("body")
+		if body != null:
+			for n in body.get_children():
+				if n is MeshInstance3D and (n as MeshInstance3D).mesh is SphereMesh:
+					(n as MeshInstance3D).visible = lv <= 0
 	# Evo reloads at max level (same timing as the normal ones).
 	var clips: Dictionary = w["clips"]
 	if not clips.has("reload_tac_base") and clips.has("reload_tac"):
@@ -376,6 +382,7 @@ func _update_evo(delta: float) -> void:
 	if kit != null and is_instance_valid(kit):
 		var eased := _evo_flex * _evo_flex * (3.0 - 2.0 * _evo_flex)
 		EvoKit.set_flex(kit, eased)
+		EvoKit.set_ads(kit, ads_w > 0.45)
 		EvoKit.set_flare(kit, _evo_surge)
 	var mat: ShaderMaterial = w.get("evo_mat")
 	if mat != null:
@@ -441,6 +448,19 @@ func pick_up(id: String, ammo: int, reserve: int) -> Dictionary:
 	if was_empty:
 		old["id"] = ""
 	return old
+
+
+## Theme of the scope view for the current gun: {"style": int, "col": Color}, or {} for the plain scope.
+func scope_theme() -> Dictionary:
+	if weapons.is_empty():
+		return {}
+	var w := current()
+	var lv := int(w.get("evo", 0))
+	if lv <= 0:
+		return {}
+	var id := String(w["def"]["id"])
+	var th := Evo.theme(id)
+	return {"style": int(EvoKit.RETICLE_STYLE.get(String(th["animal"]), 0)), "col": (th["b"] as Color).lerp(th["a"] as Color, 0.35)}
 
 
 func is_scoped() -> bool:

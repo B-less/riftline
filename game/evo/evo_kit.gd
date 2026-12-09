@@ -18,12 +18,16 @@ extends RefCounted
 
 const Evo := preload("res://game/evo/evo.gd")
 const CRYSTAL := preload("res://game/evo/evo_crystal.gdshader")
+const RETICLE := preload("res://game/evo/evo_reticle.gdshader")
+const LAVA := preload("res://game/evo/lava_skin.gdshader")
+const RETICLE_STYLE := {"wolf": 0.0, "dragon": 1.0, "viper": 2.0, "phoenix": 3.0, "lava": 4.0}
 
 const STYLE := {
 	"wolf": {"trim": "gold", "plate": "white", "dark": "silver"},
 	"dragon": {"trim": "gold", "plate": "crimson", "dark": "black"},
 	"viper": {"trim": "silver", "plate": "emerald", "dark": "black"},
 	"phoenix": {"trim": "gold", "plate": "pearl", "dark": "ice"},
+	"lava": {"trim": "black", "plate": "black", "dark": "black"},
 }
 
 ## Head side profiles: (distance back from the head's front, height above the
@@ -50,7 +54,7 @@ static var _glow := Color.BLACK   # theme colour of the kit being built
 ## Builds the kit under `glb` (the gun's .glb root). If `mag_node` is given (the
 ## viewmodel's magazine proxy), mag pieces go on it so they move with reloads.
 ## Returns the kit root, or null when there is nothing to build.
-static func build(gun: String, level: int, glb: Node3D, mag_node: Node3D = null) -> Node3D:
+static func build(gun: String, level: int, glb: Node3D, mag_node: Node3D = null, optic: String = "") -> Node3D:
 	if level <= 0 or not Evo.is_evo(gun) or glb == null:
 		return null
 	var th := Evo.theme(gun)
@@ -144,6 +148,9 @@ static func build(gun: String, level: int, glb: Node3D, mag_node: Node3D = null)
 
 	var static_part := b.finish("EvoKitStatic")
 	kit.add_child(static_part)
+	# Themed sight (first-person only: third-person guns have no optic model).
+	if optic != "":
+		kit.add_child(_optic(animal, th["a"], th["b"], S, optic, crystal_mat))
 	kit.set_meta("crystals", [crystal_mat])
 	kit.set_meta("flex", flex)
 	glb.add_child(kit)
@@ -151,7 +158,7 @@ static func build(gun: String, level: int, glb: Node3D, mag_node: Node3D = null)
 
 
 ## Removes any old kit from `glb` (and `mag_node`) and builds the one for `level`.
-static func rebuild(gun: String, level: int, glb: Node3D, mag_node: Node3D = null) -> Node3D:
+static func rebuild(gun: String, level: int, glb: Node3D, mag_node: Node3D = null, optic: String = "") -> Node3D:
 	if glb != null:
 		for c in glb.get_children():
 			if c.name == "EvoKit":
@@ -162,7 +169,7 @@ static func rebuild(gun: String, level: int, glb: Node3D, mag_node: Node3D = nul
 			if c.name == "EvoMag":
 				mag_node.remove_child(c)
 				c.queue_free()
-	return build(gun, level, glb, mag_node)
+	return build(gun, level, glb, mag_node, optic)
 
 
 ## 0..1: how far the flexing pieces are opened (reload / inspect flourish).
@@ -172,6 +179,15 @@ static func set_flex(kit: Node3D, amount: float) -> void:
 	for f: Dictionary in kit.get_meta("flex", []):
 		var n: Node3D = f["node"]
 		n.basis = Basis(f["axis"], deg_to_rad(float(f["angle"]) * amount))
+
+
+## Hide the tall flexing pieces while aiming down sights.
+static func set_ads(kit: Node3D, ads: bool) -> void:
+	if kit == null or not is_instance_valid(kit):
+		return
+	for f: Dictionary in kit.get_meta("flex", []):
+		var holder := (f["node"] as Node3D).get_parent() as Node3D
+		holder.visible = not ads
 
 
 static func set_flare(kit: Node3D, amount: float) -> void:
@@ -239,9 +255,13 @@ static func _head(b: _Builder, animal: String, M: Vector3, rise_max: float) -> f
 
 
 ## Level 6 sculpts. Each side is its own node so it can flex open.
-static func _big_pieces(b: _Builder, kit: Node3D, flex: Array, animal: String, crystal_mat: ShaderMaterial,
+static func _big_pieces(_b_static: _Builder, kit: Node3D, flex: Array, animal: String, crystal_mat: ShaderMaterial,
 		M: Vector3, T: Vector3, xw: float, zb: float, head_top: float, level: int) -> void:
 	var hl: float = float(HEADS[animal]["len"])
+	# Tall pieces on top of the head (ears, horns, crest) fold away when aiming
+	# down sights so they never block the view.
+	var b := _Builder.new(STYLE[animal], crystal_mat, _all_mats(_glow))
+	var top_node := _side_node(kit, flex, Vector3.ZERO, Vector3(1, 0, 0), 0.0)
 	var head_back := M.z + 0.004 + hl
 	match animal:
 		"wolf":
@@ -306,6 +326,105 @@ static func _big_pieces(b: _Builder, kit: Node3D, flex: Array, animal: String, c
 					wb.blade(key, Transform3D(Basis.from_euler(Vector3(deg_to_rad(-50.0 + i * 13.0), deg_to_rad(sx * 10.0), deg_to_rad(sx * -12.0))), Vector3(0, 0, i * 0.006)), 0.16 - i * 0.02, 0.02, 0.004, 0.25)
 				wb.crystal(Transform3D(Basis.from_euler(Vector3(0, deg_to_rad(sx * 90.0), 0)), Vector3(sx * 0.004, 0.0, 0.0)), 0.028, 0.008)
 				wing.add_child(wb.finish("Wing"))
+
+
+	top_node.add_child(b.finish("Top"))
+
+
+## Special sight for a skin: a dressed-up red dot (frame, fins, gems and a
+## themed reticle) or a dressed-up sniper scope (gold bands, fins, gems).
+## `S` is the scope rail point in .glb space.
+static func _optic(animal: String, a: Color, bcol: Color, S: Vector3, optic: String, crystal_mat: ShaderMaterial) -> Node3D:
+	var b := _Builder.new(STYLE[animal], crystal_mat, _all_mats(_glow))
+	var root := Node3D.new()
+	root.name = "EvoOptic"
+	if optic == "red_dot":
+		var o := Vector3(0, S.y + 0.029, S.z - 0.01)
+		for sx in [-1.0, 1.0]:
+			var side := o + Vector3(sx * 0.0245, 0.0, 0.0)
+			b.armour("plate", side, 0.056, 0.03, 0.003)
+			b.armour("trim", side - Vector3(sx * 0.0012, 0, 0), 0.064, 0.038, 0.002)
+			b.crystal(Transform3D(Basis.from_euler(Vector3(0, deg_to_rad(sx * 90.0), 0)), side + Vector3(sx * 0.003, -0.002, 0.004)), 0.016, 0.005, 6, Vector3(sx, 0, 0))
+		# Gold frame around the front of the lens.
+		var fz := o.z - 0.026
+		b.box("trim", Transform3D(Basis.IDENTITY, Vector3(0, o.y + 0.0225, fz)), Vector3(0.046, 0.004, 0.006))
+		b.box("trim", Transform3D(Basis.IDENTITY, Vector3(0, o.y - 0.02, fz)), Vector3(0.046, 0.004, 0.006))
+		# Crest on top.
+		var top := o + Vector3(0, 0.026, 0.006)
+		match animal:
+			"wolf":
+				for sx in [-1.0, 1.0]:
+					b.blade("dark", Transform3D(Basis.from_euler(Vector3(deg_to_rad(-60.0), deg_to_rad(sx * 14.0), 0)), top + Vector3(sx * 0.012, 0, 0.012)), 0.03, 0.014, 0.003, 0.1)
+			"dragon":
+				for sx in [-1.0, 1.0]:
+					b.blade("trim", Transform3D(Basis.from_euler(Vector3(deg_to_rad(-25.0), deg_to_rad(sx * 18.0), 0)), top + Vector3(sx * 0.014, 0, -0.01)), 0.05, 0.009, 0.003, 0.35)
+			"viper":
+				for sx in [-1.0, 1.0]:
+					b.blade("plate", Transform3D(Basis.from_euler(Vector3(deg_to_rad(-12.0), deg_to_rad(sx * 30.0), deg_to_rad(sx * 20.0))), o + Vector3(sx * 0.026, 0.01, -0.012)), 0.04, 0.016, 0.003, 0.0)
+			"phoenix":
+				for i in 3:
+					b.blade("trim" if i != 1 else "plate", Transform3D(Basis.from_euler(Vector3(deg_to_rad(-30.0 - i * 15.0), 0, 0)), top + Vector3(0, 0, -0.008 + i * 0.008)), 0.035 - i * 0.004, 0.009, 0.003, 0.3)
+			_:
+				for sx in [-1.0, 1.0]:
+					b.crystal_mat_key("dark", Transform3D(Basis.from_euler(Vector3(deg_to_rad(-70.0), deg_to_rad(sx * 20.0), 0)), top + Vector3(sx * 0.012, 0, 0.0)), 0.022, 0.006, 5)
+		var part := b.finish("Housing")
+		root.add_child(part)
+		# Themed reticle in the lens (replaces the plain red dot).
+		var q := QuadMesh.new()
+		q.size = Vector2(0.032, 0.032)
+		var rm := ShaderMaterial.new()
+		rm.shader = RETICLE
+		rm.set_shader_parameter("style", float(RETICLE_STYLE.get(animal, 0.0)))
+		rm.set_shader_parameter("col", bcol.lerp(a, 0.35))
+		var rq := MeshInstance3D.new()
+		rq.name = "Reticle"
+		rq.mesh = q
+		rq.material_override = rm
+		rq.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		rq.position = Vector3(0, o.y, o.z - 0.0105)
+		root.add_child(rq)
+	elif optic == "scope":
+		var y := S.y + 0.045
+		var z := S.z - 0.04
+		for i in 4:
+			var bz := z - 0.08 + i * 0.05
+			b.tube("trim" if i % 2 == 0 else "dark", Transform3D(Basis.IDENTITY, Vector3(0, y, bz)), 0.0195, 0.008)
+		b.tube("trim", Transform3D(Basis.IDENTITY, Vector3(0, y, z - 0.172)), 0.0265, 0.008)
+		b.tube("trim", Transform3D(Basis.IDENTITY, Vector3(0, y, z + 0.124)), 0.023, 0.006)
+		for sx in [-1.0, 1.0]:
+			b.crystal(Transform3D(Basis.from_euler(Vector3(0, deg_to_rad(sx * 90.0), 0)), Vector3(sx * 0.021, y, z - 0.03)), 0.02, 0.006, 6, Vector3(sx, 0, 0))
+			b.blade("trim", Transform3D(Basis.from_euler(Vector3(deg_to_rad(-10.0), deg_to_rad(sx * 25.0), 0)), Vector3(sx * 0.017, y + 0.008, z - 0.06)), 0.09, 0.012, 0.003, 0.25)
+		for i in 3:
+			b.blade("plate" if i % 2 == 0 else "trim", Transform3D(Basis.from_euler(Vector3(deg_to_rad(-20.0 - i * 14.0), 0, 0)), Vector3(0, y + 0.017, z + 0.03 + i * 0.012)), 0.05 - i * 0.008, 0.01, 0.003, 0.3)
+		root.add_child(b.finish("ScopeKit"))
+	if animal == "lava":
+		for mi in root.find_children("*", "MeshInstance3D", true, false):
+			if mi.name != "Reticle" and (mi as MeshInstance3D).material_override != crystal_mat:
+				var lm := ShaderMaterial.new()
+				lm.shader = LAVA
+				lm.set_shader_parameter("gun_len", 0.12)
+				lm.set_shader_parameter("z_front", -0.06)
+				(mi as MeshInstance3D).material_overlay = lm
+	return root
+
+
+## Molten Lava (or any non-Evo skin) sight on its own. Returns the optic node.
+static func build_skin_optic(skin: String, glb: Node3D, optic: String) -> Node3D:
+	if glb == null or optic == "":
+		return null
+	for c in glb.get_children():
+		if c.name == "EvoOptic":
+			glb.remove_child(c)
+			c.queue_free()
+	var an := _anchors(glb)
+	if an.is_empty():
+		return null
+	var a := Color(1.0, 0.35, 0.05)
+	var bcol := Color(1.0, 0.8, 0.3)
+	_glow = a
+	var n := _optic(skin, a, bcol, an["scope"], optic, _crystal_mat(a))
+	glb.add_child(n)
+	return n
 
 
 static func _side_node(kit: Node3D, flex: Array, pivot: Vector3, axis: Vector3, angle: float) -> Node3D:
@@ -623,6 +742,20 @@ class _Builder:
 			var w := radius * 1.9
 			var poly := PackedVector2Array([Vector2(-l, 0), Vector2(-l * 0.45, w), Vector2(l * 0.45, w), Vector2(l, 0), Vector2(l * 0.45, -w), Vector2(-l * 0.45, -w)])
 			extrude("trim", bxf, poly, radius * 0.7)
+
+	## Short ring / cylinder band around local Z.
+	func tube(k: String, xf: Transform3D, radius: float, length: float, sides: int = 14) -> void:
+		var key := _key(k)
+		var h := length * 0.5
+		for i in sides:
+			var a0 := TAU * float(i) / sides
+			var a1 := TAU * float(i + 1) / sides
+			var p0 := Vector3(cos(a0) * radius, sin(a0) * radius, 0)
+			var p1 := Vector3(cos(a1) * radius, sin(a1) * radius, 0)
+			var n := xf.basis * ((p0 + p1) * 0.5).normalized()
+			_quad(key, xf * (p0 + Vector3(0, 0, -h)), xf * (p1 + Vector3(0, 0, -h)), xf * (p1 + Vector3(0, 0, h)), xf * (p0 + Vector3(0, 0, h)), n)
+			# End caps (rings show as solid discs from outside only at the rims).
+			tri(key, xf * Vector3(0, 0, -h), xf * (p0 + Vector3(0, 0, -h)), xf * (p1 + Vector3(0, 0, -h)), -(xf.basis * Vector3(0, 0, 1)).normalized())
 
 	## Gold filigree: a flat spiral curl in the local (z, y) plane.
 	func curl(k: String, xf: Transform3D, radius: float, turns: float, width: float, thick: float) -> void:

@@ -10,6 +10,7 @@ const MatchScript := preload("res://game/net/match.gd")
 const MenuScript := preload("res://game/ui/main_menu.gd")
 const EvoFxScript := preload("res://game/evo/evo_fx.gd")
 const Evo := preload("res://game/evo/evo.gd")
+const EvoScopeView := preload("res://game/evo/evo_scope_view.gd")
 
 var player: PlayerController
 var touch_hud: TouchHUD
@@ -1734,6 +1735,9 @@ class TouchHUD extends CanvasLayer:
 		_crosshair.set_anchors_preset(Control.PRESET_FULL_RECT)
 		_crosshair.draw.connect(_draw_crosshair)
 		add_child(_crosshair)
+		# Drawn first, so the sniper scope's black surround sits UNDER the
+		# joystick and buttons instead of covering them.
+		move_child.call_deferred(_crosshair, 0)
 
 	func _draw_crosshair() -> void:
 		var c := _crosshair.size * 0.5
@@ -1752,6 +1756,10 @@ class TouchHUD extends CanvasLayer:
 			_crosshair.draw_line(c + Vector2(18, 0), c + Vector2(r, 0), rc, 2.0)
 			_crosshair.draw_line(c - Vector2(0, r), c - Vector2(0, 18), rc, 2.0)
 			_crosshair.draw_line(c + Vector2(0, 18), c + Vector2(0, r), rc, 2.0)
+			var theme: Dictionary = weapons.scope_theme()
+			if not theme.is_empty():
+				EvoScopeView.draw(_crosshair, c, r, int(theme["style"]), theme["col"], Time.get_ticks_msec() / 1000.0)
+				return
 			_crosshair.draw_line(c - Vector2(18, 0), c + Vector2(18, 0), Color(0.9, 0.1, 0.08, 0.9), 1.0)
 			_crosshair.draw_line(c - Vector2(0, 18), c + Vector2(0, 18), Color(0.9, 0.1, 0.08, 0.9), 1.0)
 			for i in range(1, 6):
