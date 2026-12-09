@@ -35,6 +35,24 @@ var _last_fade := -1.0
 var _sun_tex: ImageTexture
 var _h_tex: ImageTexture
 var _lut_tex: ImageTexture
+var _baked := false
+## Player setting (Settings: "Baked shadows"). Off = no extra shading cost.
+var enabled := true
+
+
+func set_enabled(on: bool) -> void:
+	enabled = on
+	RenderingServer.global_shader_parameter_set("rl_bake_on", 1.0 if (on and _baked) else 0.0)
+	var cfg := ConfigFile.new()
+	cfg.load("user://graphics.cfg")
+	cfg.set_value("graphics", "baked_shadows", on)
+	cfg.save("user://graphics.cfg")
+
+
+func _ready() -> void:
+	var cfg := ConfigFile.new()
+	if cfg.load("user://graphics.cfg") == OK:
+		enabled = bool(cfg.get_value("graphics", "baked_shadows", true))
 
 
 func _process(delta: float) -> void:
@@ -87,6 +105,7 @@ func _update_tier() -> void:
 	_last_quality = q
 	_last_fade = fade
 	RenderingServer.global_shader_parameter_set("rl_bake_dark", DARK[clampi(q, 0, 2)])
+	RenderingServer.global_shader_parameter_set("rl_bake_cheap", 1.0 if q == 0 else 0.0)
 	RenderingServer.global_shader_parameter_set("rl_bake_ao", AO[clampi(q, 0, 2)])
 	RenderingServer.global_shader_parameter_set("rl_bake_fade", fade)
 
@@ -235,7 +254,15 @@ func _bake(key: String) -> void:
 		lut_img.set_pixel(i, 0, Color(v, v, v, 1.0))
 	_lut_tex = ImageTexture.create_from_image(lut_img)
 	RenderingServer.global_shader_parameter_set("rl_bake_lut", _lut_tex)
-	RenderingServer.global_shader_parameter_set("rl_bake_on", 1.0)
+	# Most GPUs store the values exactly: then skip the correction reads.
+	var exact := true
+	for i in range(32, 256):
+		if absi(lut[i] - i) > 0:
+			exact = false
+			break
+	RenderingServer.global_shader_parameter_set("rl_bake_lut_on", 0.0 if exact else 1.0)
+	_baked = true
+	RenderingServer.global_shader_parameter_set("rl_bake_on", 1.0 if enabled else 0.0)
 	area = key
 	_busy = false
 	print("[RenderBake] baked %s: sun %dx%d, height %d" % [key, res_w, res_h, h_res])

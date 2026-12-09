@@ -28,6 +28,8 @@ global uniform vec3 rl_bake_h_o;
 global uniform vec4 rl_bake_h_dim;     // size m, min y, y range, px
 global uniform sampler2D rl_bake_lut;  // undoes any colour curve the GPU put on the bake
 global uniform float rl_bake_srgb;     // 1 when the bake target stores sRGB (Vulkan renderer)
+global uniform float rl_bake_lut_on;   // 0 when the GPU stores values exactly (skip the LUT reads)
+global uniform float rl_bake_cheap;    // 1 on Low: one shadow read, two AO reads
 const float BAKE_SUN_RANGE = 700.95;   // sun bake camera far - near
 const float BAKE_H_RANGE = 502.95;     // height bake camera far - near
 // Values are stored as bytes 32..255 (the low end can be squeezed by GPUs).
@@ -43,6 +45,9 @@ vec3 bake_out(vec3 v) {
 }
 
 float bake_byte(float raw) {
+	if (rl_bake_lut_on < 0.5) {
+		return floor(raw * 255.0 + 0.5);
+	}
 	return texelFetch(rl_bake_lut, ivec2(clamp(int(raw * 255.0 + 0.5), 0, 255), 0), 0).r * 255.0;
 }
 
@@ -187,20 +192,24 @@ vec2 bake_light(vec3 wp, vec3 n) {
 		vec3 rel = wp + n * 0.1 - rl_bake_sun_o;
 		vec2 px = vec2(dot(rel, rl_bake_sun_r) / rl_bake_sun_dim.x + 0.5, 0.5 - dot(rel, rl_bake_sun_u) / rl_bake_sun_dim.y) * rl_bake_sun_dim.zw - 0.5;
 		float self_d = dot(rel, rl_bake_sun_f) / BAKE_SUN_RANGE - 0.18 / BAKE_SUN_RANGE;
-		ivec2 i0 = ivec2(floor(px));
-		vec2 f = fract(px);
-		float s00 = bake_occ(i0, self_d);
-		float s10 = bake_occ(i0 + ivec2(1, 0), self_d);
-		float s01 = bake_occ(i0 + ivec2(0, 1), self_d);
-		float s11 = bake_occ(i0 + ivec2(1, 1), self_d);
-		lit = mix(mix(s00, s10, f.x), mix(s01, s11, f.x), f.y);
+		if (rl_bake_cheap > 0.5) {
+			lit = bake_occ(ivec2(floor(px + 0.5)), self_d);
+		} else {
+			ivec2 i0 = ivec2(floor(px));
+			vec2 f = fract(px);
+			float s00 = bake_occ(i0, self_d);
+			float s10 = bake_occ(i0 + ivec2(1, 0), self_d);
+			float s01 = bake_occ(i0 + ivec2(0, 1), self_d);
+			float s11 = bake_occ(i0 + ivec2(1, 1), self_d);
+			lit = mix(mix(s00, s10, f.x), mix(s01, s11, f.x), f.y);
+		}
 		lit = mix(1.0, lit, smoothstep(0.0, 0.12, ndl));
 	}
 	// Ambient occlusion from the height map: things taller than this point
 	// close by (walls, containers, kerbs) darken it.
 	vec2 c = wp.xz + n.xz * 0.3;
 	float occ = 0.0;
-	int taps = rl_detail < 0.5 ? 4 : 8;   // Low: half the samples
+	int taps = rl_bake_cheap > 0.5 ? 2 : 8;   // Low: two samples
 	for (int i = 0; i < taps; i++) {
 		float ang = float(i) * 6.283185 / float(taps) + 0.4;
 		vec2 d = vec2(cos(ang), sin(ang));

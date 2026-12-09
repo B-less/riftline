@@ -72,7 +72,7 @@ MENU has sensitivity, FOV, gyro, animation intensity, graphics preset and the HU
 - **Baked lighting** (`game/render/render_bake.gd`): when a map comes on screen, its sun shadows and ambient occlusion are rendered once into textures and read by `surface.gdshader`. Low gets full sun shadows with no shadow maps at run time; Medium/High use real-time shadows near you and baked ones beyond. A calibration ramp undoes any colour curve the GPU puts on the bake, and a ground check turns baked lighting off if the result looks wrong.
 
 ## Smooth play (no shader hitches)
-- **Shader cache on**: compiled shaders are saved to the phone the first time they're built, so later launches load them instead of recompiling.
+- **Shader cache off on purpose**: Godot's on-disk shader cache made the game crash on its second launch on a PowerVR GE8300 tablet, so it stays disabled (old cache folders are deleted at start).
 - **Warm-up behind the loading screen**: every effect, Evo skin, kit, lava camo, reticle and particle is drawn once while the loading bar shows, so nothing compiles mid-match.
 - Vulkan is not used on purpose: the Godot docs say ubershaders and pipeline precompilation don't apply to the Compatibility renderer, and older PowerVR GPUs (GE83xx) have shown broken 3D with Godot's Vulkan renderer.
 

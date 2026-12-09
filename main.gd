@@ -31,6 +31,9 @@ var _loading_label: Label
 const UITheme := preload("res://game/ui/ui_theme.gd")
 
 func _ready() -> void:
+	# The on-disk shader cache crashed some phone drivers (PowerVR GE8300) on
+	# the next launch. It is off now; delete any cache an older build left.
+	_remove_dir("user://shader_cache")
 	# One look for every screen (menu, HUD, panels).
 	get_tree().root.theme = UITheme.get_theme()
 	# Show a loading screen immediately, then build the game over several frames
@@ -105,6 +108,17 @@ func _warmup_effects() -> void:
 	for d in fx.get("_decals"):
 		(d as Node3D).visible = false
 	weapons.set_alive(false)
+
+
+func _remove_dir(path: String) -> void:
+	var d := DirAccess.open(path)
+	if d == null:
+		return
+	for f in d.get_files():
+		d.remove(f)
+	for sub in d.get_directories():
+		_remove_dir(path.path_join(sub))
+	DirAccess.remove_absolute(path)
 
 
 ## Evo guns and skins use their own shaders (skin glow, livery paint, lava,
@@ -1716,6 +1730,7 @@ class TouchHUD extends CanvasLayer:
 	var _mag_label: Label
 	var _crosshair_spread: float = 10.0
 	var _debug_label: Label
+	var _measure_on := false
 	var _settings_panel: PanelContainer
 	var _edit_toolbar: PanelContainer
 	var _size_slider: HSlider
@@ -2371,6 +2386,14 @@ class TouchHUD extends CanvasLayer:
 			res_check.toggled.connect(func(on: bool) -> void: world.set_auto_res(on, true))
 			vbox.add_child(res_check)
 
+			var bake_node: Node = world.get_node_or_null("RenderBake")
+			if bake_node != null:
+				var bake_check := CheckButton.new()
+				bake_check.text = "Baked shadows (turn off for more FPS on weak phones)"
+				bake_check.button_pressed = bool(bake_node.get("enabled"))
+				bake_check.toggled.connect(func(on: bool) -> void: bake_node.call("set_enabled", on))
+				vbox.add_child(bake_check)
+
 		var hbox := HBoxContainer.new()
 		hbox.add_theme_constant_override("separation", 10)
 		vbox.add_child(hbox)
@@ -2727,4 +2750,13 @@ class TouchHUD extends CanvasLayer:
 				"YES" if player.is_on_floor() else "NO"
 			]
 		else:
-			_debug_label.text = "%d FPS  •  %d%%" % [fps, world.resolution_percent()] if world != null else "%d FPS" % fps
+			# Where the frame time goes: game code, render setup (CPU), GPU, draw calls.
+			var vp_rid := get_viewport().get_viewport_rid()
+			if not _measure_on:
+				RenderingServer.viewport_set_measure_render_time(vp_rid, true)
+				_measure_on = true
+			var logic_ms := (Performance.get_monitor(Performance.TIME_PROCESS) + Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS)) * 1000.0
+			var cpu_ms := RenderingServer.viewport_get_measured_render_time_cpu(vp_rid) + RenderingServer.get_frame_setup_time_cpu()
+			var gpu_ms := RenderingServer.viewport_get_measured_render_time_gpu(vp_rid)
+			var draws := int(Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME))
+			_debug_label.text = "%d FPS  •  %d%%  •  game %.0fms  •  cpu %.0fms  •  gpu %.0fms  •  %d draws" % [fps, world.resolution_percent() if world != null else 100, logic_ms, cpu_ms, gpu_ms, draws]

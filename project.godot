@@ -23,7 +23,7 @@ pointing/emulate_mouse_from_touch=true
 
 occlusion_culling/use_occlusion_culling=true
 
-shader_compiler/shader_cache/enabled=true
+shader_compiler/shader_cache/enabled=false
 
 rendering_device/fallback_to_opengl3=true
 renderer/rendering_method="mobile"
@@ -80,6 +80,14 @@ rl_bake_sun_dim={
 rl_bake_height={
 "type": "sampler2D",
 "value": ""
+}
+rl_bake_lut_on={
+"type": "float",
+"value": 1.0
+}
+rl_bake_cheap={
+"type": "float",
+"value": 0.0
 }
 rl_bake_srgb={
 "type": "float",
