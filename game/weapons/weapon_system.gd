@@ -26,6 +26,7 @@ var guns: Array[String] = ["ar"]
 const MAX_GUNS := 3
 
 signal hit_confirmed(killed: bool, headshot: bool)
+signal hit_dealt(target: Object, damage: int, headshot: bool)
 signal ammo_changed
 signal weapon_changed(weapon_name: String)
 signal slots_changed   # the set of carried weapons changed (weapon table in the HUD)
@@ -1128,6 +1129,7 @@ func _apply_hit(hit: Dictionary, damage: int, head_mult: float) -> void:
 		_evo_impact(pos, normal)
 		if killed:
 			evo_kill(pos, head)
+		hit_dealt.emit(target, int(res.get("damage", damage)), head)
 		hit_confirmed.emit(killed, head)
 		_play_sound("kill" if killed else ("headshot" if head else "hitmarker"), -4.0)
 		return

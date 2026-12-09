@@ -141,6 +141,7 @@ func setup() -> void:
 	add_child(killcam)
 	killcam.skip_pressed.connect(skip_respawn)
 	weapons.fired.connect(func(_from: Vector3, to: Vector3, _idx: int) -> void: killcam.call("note_shot", player, to))
+	weapons.hit_dealt.connect(func(target: Object, dmg: int, head: bool) -> void: killcam.call("record_dealt", target, dmg, head))
 
 
 # ==============================================================================
@@ -801,11 +802,14 @@ func _net_respawn_in(t: float) -> void:
 func damage_local(amount: int, from_pos: Vector3, attacker: String, weapon: String, head: bool, attacker_node: Node = null) -> void:
 	if not alive or is_networked() or _match_over or _protect_t > 0.0:
 		return
+	var absorb := 0
 	if armor > 0 and weapon != "ZONE":
-		var absorb := mini(armor, int(amount * 0.55))
+		absorb = mini(armor, int(amount * 0.55))
 		armor -= absorb
 		amount -= absorb
 		hud_event.emit("armor", {})
+	if killcam != null:
+		killcam.call("record_hit", attacker_node, amount, head, weapon, absorb)
 	health = maxi(0, health - amount)
 	_since_damage = 0.0
 	_on_local_hurt(from_pos)
@@ -995,6 +999,8 @@ func _on_grenade_exploded(pos: Vector3, owner_id: int, is_local: bool, grenade_i
 		var bot := b as Node3D
 		var bd: int = dmg_at.call(bot.global_position + Vector3.UP * 1.0, [bot.get_rid()])
 		if bd > 0:
+			if killcam != null:
+				killcam.call("record_dealt", bot, bd, false)
 			bot.call("take_explosion", bd, pos)
 	# Remote players
 	for id: int in _avatars.keys():
@@ -1003,6 +1009,8 @@ func _on_grenade_exploded(pos: Vector3, owner_id: int, is_local: bool, grenade_i
 			continue
 		var ad: int = dmg_at.call(av.global_position + Vector3.UP * 1.0, [av.get_rid()])
 		if ad > 0:
+			if killcam != null:
+				killcam.call("record_dealt", av, ad, false)
 			report_hit(id, ad, false, "FRAG")
 	# Range targets and training bots
 	var sq := PhysicsShapeQueryParameters3D.new()
@@ -1272,14 +1280,20 @@ func _server_apply_hit(attacker: int, victim: int, dmg: int, head: bool, weapon:
 	dmg = clampi(dmg, 0, 200)
 	if br != null and attacker != victim and _peer_team.get(attacker, -1) == _peer_team.get(victim, -2):
 		return
+	var absorb := 0
 	if br != null and weapon != "ZONE" and int(_armor_srv.get(victim, 0)) > 0:
-		var absorb := mini(int(_armor_srv[victim]), int(dmg * 0.55))
+		absorb = mini(int(_armor_srv[victim]), int(dmg * 0.55))
 		_armor_srv[victim] = int(_armor_srv[victim]) - absorb
 		dmg -= absorb
 		_net_armor_set.rpc(victim, int(_armor_srv[victim]))
 	var hp: int = int(_hp[victim]) - dmg
 	_hp[victim] = hp
 	_last_dmg_srv[victim] = 0.0
+	var a_arm := int(_armor_srv.get(attacker, -1)) if (br != null and attacker != victim) else -1
+	if victim == my_id():
+		_net_hit_log(attacker, dmg, head, weapon, absorb, a_arm)
+	else:
+		_net_hit_log.rpc_id(victim, attacker, dmg, head, weapon, absorb, a_arm)
 	_net_health.rpc(victim, maxi(hp, 0), _position_of(attacker) + Vector3.UP * 1.5)
 	if hp <= 0:
 		_alive_srv[victim] = false
@@ -1298,6 +1312,14 @@ func _server_apply_hit(attacker: int, victim: int, dmg: int, head: bool, weapon:
 			_match_over = true
 			_net_match_over.rpc(String(roster[attacker]["name"]))
 			get_tree().create_timer(8.0).timeout.connect(_server_restart_match)
+
+
+@rpc("authority", "call_local", "reliable")
+func _net_hit_log(attacker: int, dmg: int, head: bool, weapon: String, absorb: int, attacker_armor: int) -> void:
+	if killcam == null:
+		return
+	var kav: Node3D = _get_avatar(attacker) if attacker != my_id() and attacker != 0 else null
+	killcam.call("record_hit", kav, dmg, head, weapon, absorb, attacker_armor)
 
 
 @rpc("authority", "call_local", "reliable")
