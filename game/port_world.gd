@@ -1113,6 +1113,19 @@ func apply_quality(q: int, save: bool = true) -> void:
 			probe.visible = true
 			dust.visible = true
 			dust.emitting = true
+	# Low: skip the passes the SM1-class tablets measured as costly. Lighting
+	# from a fixed colour instead of the sky (no per-pixel sky lookups), no
+	# sky reflections, no colour-grading pass, fog without aerial perspective,
+	# and no occlusion culling (its CPU rasteriser is slow on Cortex-A53).
+	var low := quality == Quality.LOW
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR if low else Environment.AMBIENT_SOURCE_SKY
+	env.ambient_light_color = Color(0.6, 0.57, 0.6)
+	env.ambient_light_energy = 0.8 if low else 0.85
+	env.reflected_light_source = Environment.REFLECTION_SOURCE_DISABLED if low else Environment.REFLECTION_SOURCE_SKY
+	env.adjustment_enabled = not low
+	env.fog_aerial_perspective = 0.0 if low else 0.45
+	env.fog_sun_scatter = 0.0 if low else 0.35
+	RenderingServer.viewport_set_use_occlusion_culling(vp.get_viewport_rid(), not low)
 	_res_max = vp.scaling_3d_scale
 	_res = _res_max
 	RenderingServer.global_shader_parameter_set("rl_detail", float(quality))

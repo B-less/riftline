@@ -1737,6 +1737,8 @@ class TouchHUD extends CanvasLayer:
 	var _joystick: VirtualJoystick
 	var _buttons: Dictionary = {}
 	var _ammo_prompt: Label
+	var _crosshair_key := Vector3(-1, -1, -1)
+	var _debug_t: float = 0.0
 	var _ammo_prompt_t: float = 0.0
 	var _layout_data: Dictionary = {}
 
@@ -2819,6 +2821,8 @@ class TouchHUD extends CanvasLayer:
 		_dmg_flash = maxf(0.0, _dmg_flash - delta * 1.6)
 		var low := clampf((45.0 - _health) / 45.0, 0.0, 1.0) * 0.7
 		_vignette.modulate.a = maxf(_dmg_flash * 0.6, low)
+		# A full-screen image costs fill rate even when invisible: skip it at 0.
+		_vignette.visible = _vignette.modulate.a > 0.01
 		var k := _dmg_dirs.size() - 1
 		while k >= 0:
 			_dmg_dirs[k]["t"] = float(_dmg_dirs[k]["t"]) + delta
@@ -2892,8 +2896,18 @@ class TouchHUD extends CanvasLayer:
 			var fsb := _health_bar.get_theme_stylebox("fill") as StyleBoxFlat
 			if fsb != null:
 				fsb.bg_color = Color(0.35, 0.9, 0.55, 0.9) if hpv > 50 else (Color(1.0, 0.75, 0.25, 0.9) if hpv > 25 else Color(1.0, 0.3, 0.25, 0.95))
-		_crosshair.queue_redraw()
+		# Redraw the crosshair only when it changes (cheaper on weak GPUs/CPUs).
+		var ch_key := Vector3(snappedf(_crosshair_spread, 0.25), 1.0 if (weapons != null and weapons.is_scoped()) else 0.0, _hit_t if _hit_t < 0.5 else 1.0)
+		if player.is_ads_held:
+			ch_key.x += 1000.0
+		if ch_key != _crosshair_key or not _dmg_dirs.is_empty() or (weapons != null and weapons.is_scoped()):
+			_crosshair_key = ch_key
+			_crosshair.queue_redraw()
 
+		_debug_t -= delta
+		if _debug_t > 0.0:
+			return
+		_debug_t = 0.5   # the stats text twice a second (re-shaping text every frame is costly)
 		var fps := Engine.get_frames_per_second()
 		var state_str := player.state_machine.get_state_name(cur_state)
 		var wstate: String = weapons.state_text() if weapons != null else ""

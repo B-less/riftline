@@ -110,17 +110,31 @@ func _run() -> void:
 	var world: Node = main.get("world")
 	var auto_res: bool = bool(world.get("auto_res"))
 	world.call("set_auto_res", false, false)
-	_label.text = "Measuring... keep still for about 30 seconds."
+	# Measure the game, not the menu: close the menu and look through your eyes.
+	var menu = main.get("menu")
+	var game = main.get("game")
+	if menu != null and bool(menu.visible) and game != null and int(game.get("mode")) != 0:
+		menu.call("close")
+		var pl = main.get("player")
+		if pl != null:
+			(pl.get("camera") as Camera3D).current = true
+		var hud = main.get("touch_hud")
+		if hud != null:
+			hud.visible = true
+	_label.text = "Measuring... keep still for about 40 seconds."
 	var base := await _measure(2.0)
 	var lines: Array = []
 	var steps := _steps()
 	for i in steps.size():
 		var s: Array = steps[i]
 		_label.text = "Measuring %d / %d: %s" % [i + 1, steps.size(), s[0]]
+		# Measure with and without it back to back, so heat and slow drift
+		# on the device don't show up as savings.
+		var on_ms := await _measure(1.2)
 		(s[1] as Callable).call()
-		var ms := await _measure(1.6)
+		var off_ms := await _measure(1.2)
 		(s[2] as Callable).call()
-		lines.append([String(s[0]), base - ms])
+		lines.append([String(s[0]), on_ms - off_ms])
 	world.call("set_auto_res", auto_res, false)
 	lines.sort_custom(func(a, b) -> bool: return float(a[1]) > float(b[1]))
 	var txt := "PERFORMANCE TEST\nNormal frame: %.0f ms (%.0f FPS)\nTime saved by turning off:\n" % [base, 1000.0 / maxf(1.0, base)]
