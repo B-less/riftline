@@ -59,7 +59,7 @@ void fragment() {
 	k += rim * (0.12 + 0.55 * lv);
 	k += flow * 0.25 * lv;
 	// Max level: the whole gun breathes with light.
-	k += step(6.5, level) * (0.12 + 0.08 * sin(t * 3.0 + along * 9.0));
+	k += step(6.5, level) * (0.05 + 0.04 * sin(t * 3.0 + along * 9.0));
 	k += surge * (0.6 + rim * 1.5 + lines);
 
 	vec3 c = mix(col_a.rgb, col_b.rgb, 0.5 + 0.5 * sin(along * 10.0 - t * 2.5));

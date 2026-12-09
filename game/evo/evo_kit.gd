@@ -40,6 +40,7 @@ const HEADS := {
 }
 
 static var _mats: Dictionary = {}
+static var _glow := Color.BLACK   # theme colour of the kit being built
 
 
 # ==============================================================================
@@ -60,7 +61,8 @@ static func build(gun: String, level: int, glb: Node3D, mag_node: Node3D = null)
 	var kit := Node3D.new()
 	kit.name = "EvoKit"
 	var crystal_mat := _crystal_mat(th["a"])
-	var b := _Builder.new(STYLE[animal], crystal_mat, _all_mats())
+	_glow = th["a"]
+	var b := _Builder.new(STYLE[animal], crystal_mat, _all_mats(_glow))
 	var flex: Array = []
 
 	var M: Vector3 = a["muzzle"]
@@ -77,7 +79,7 @@ static func build(gun: String, level: int, glb: Node3D, mag_node: Node3D = null)
 		var x: float = sx * (xw + 0.003)
 		b.strip("trim", Vector3(x, T.y + 0.045, (rec_front + rec_back) * 0.5), rec_back - rec_front, 0.006, 0.003)
 		b.strip("trim", Vector3(x, T.y + 0.012, (rec_front + rec_back) * 0.5 + 0.01), rec_back - rec_front - 0.03, 0.004, 0.003)
-		b.crystal(Transform3D(Basis.from_euler(Vector3(0, deg_to_rad(sx * 90.0), 0)), Vector3(x + sx * 0.002, T.y + 0.03, T.z - 0.05)), 0.026, 0.007)
+		b.crystal(Transform3D(Basis.from_euler(Vector3(0, deg_to_rad(sx * 90.0), 0)), Vector3(x + sx * 0.004, T.y + 0.03, T.z - 0.05)), 0.026, 0.007, 6, Vector3(sx, 0, 0))
 
 	# --- Level 3: armour plates ---------------------------------------------
 	if level >= 3:
@@ -90,22 +92,29 @@ static func build(gun: String, level: int, glb: Node3D, mag_node: Node3D = null)
 			b.armour("plate", c, hl2 * 0.92, 0.026, 0.004)
 			b.armour("trim", c - Vector3(sx * 0.0018, 0, 0), hl2, 0.034, 0.003)
 			b.strip("trim", c + Vector3(sx * 0.0025, 0, 0), hl2 * 0.6, 0.004, 0.003)
-			b.crystal(Transform3D(Basis.from_euler(Vector3(0, deg_to_rad(sx * 90.0), 0)), c + Vector3(sx * 0.0035, 0, -hl2 * 0.22)), 0.016, 0.005)
-			b.crystal(Transform3D(Basis.from_euler(Vector3(0, deg_to_rad(sx * 90.0), 0)), c + Vector3(sx * 0.0035, 0, hl2 * 0.22)), 0.016, 0.005)
+			b.crystal(Transform3D(Basis.from_euler(Vector3(0, deg_to_rad(sx * 90.0), 0)), c + Vector3(sx * 0.005, 0, -hl2 * 0.22)), 0.016, 0.005, 6, Vector3(sx, 0, 0))
+			b.crystal(Transform3D(Basis.from_euler(Vector3(0, deg_to_rad(sx * 90.0), 0)), c + Vector3(sx * 0.005, 0, hl2 * 0.22)), 0.016, 0.005, 6, Vector3(sx, 0, 0))
+			if level >= 5:
+				# Gold filigree curls at both ends of the plate.
+				var cxf := Transform3D(Basis.IDENTITY, c + Vector3(sx * 0.0035, 0.004, -hl2 * 0.36))
+				b.curl("trim", cxf, 0.009, 1.4, 0.0022, 0.002)
+				b.curl("trim", Transform3D(Basis.IDENTITY.scaled(Vector3(1, 1, -1)), c + Vector3(sx * 0.0035, 0.004, hl2 * 0.36)), 0.009, 1.4, 0.0022, 0.002)
 			# Shield on the front of the stock.
 			var sc := Vector3(x, T.y + 0.03, T.z + 0.085)
 			b.armour("plate", sc, 0.07, 0.026, 0.004)
 			b.armour("dark", sc - Vector3(sx * 0.0018, 0, 0), 0.082, 0.034, 0.003)
-			b.crystal(Transform3D(Basis.from_euler(Vector3(0, deg_to_rad(sx * 90.0), 0)), sc + Vector3(sx * 0.0035, 0, 0)), 0.02, 0.006)
+			b.crystal(Transform3D(Basis.from_euler(Vector3(0, deg_to_rad(sx * 90.0), 0)), sc + Vector3(sx * 0.005, 0, 0)), 0.02, 0.006, 6, Vector3(sx, 0, 0))
+			if level >= 5:
+				b.curl("trim", Transform3D(Basis.IDENTITY, sc + Vector3(sx * 0.0035, 0.002, 0.022)), 0.008, 1.3, 0.002, 0.002)
 
 	# --- Level 4: crystal magazine plates -------------------------------------
 	if level >= 4 and a.has("mag"):
 		var G: Vector3 = a["mag"]
-		var mb := _Builder.new(STYLE[animal], crystal_mat, _all_mats())
+		var mb := _Builder.new(STYLE[animal], crystal_mat, _all_mats(_glow))
 		for sx in [-1.0, 1.0]:
 			var c := G + Vector3(sx * 0.016, -0.065, 0.0)
 			mb.plate("dark", c, 0.045, 0.06, 0.003, 0.01)
-			mb.crystal(Transform3D(Basis.from_euler(Vector3(deg_to_rad(90.0), 0, 0)), c + Vector3(sx * 0.003, 0.0, 0.0)), 0.04, 0.006)
+			mb.crystal(Transform3D(Basis.from_euler(Vector3(deg_to_rad(90.0), 0, 0)), c + Vector3(sx * 0.0045, 0.0, 0.0)), 0.04, 0.006, 6, Vector3(sx, 0, 0))
 		var mag_piece := mb.finish("EvoMag")
 		if mag_node != null:
 			mag_piece.position = -G
@@ -128,7 +137,7 @@ static func build(gun: String, level: int, glb: Node3D, mag_node: Node3D = null)
 		var hl: float = float(HEADS[animal]["len"])
 		for sx in [-1.0, 1.0]:
 			b.crystal(Transform3D(Basis.from_euler(Vector3(deg_to_rad(-60.0), deg_to_rad(sx * 25.0), 0)), Vector3(sx * 0.012, M.y + head_top * 0.85, M.z + hl * 0.55)), 0.03, 0.005)
-			b.crystal(Transform3D(Basis.from_euler(Vector3(0, deg_to_rad(sx * 90.0), 0)), Vector3(sx * (xw + 0.006), T.y + 0.03, T.z - 0.05)), 0.04, 0.011)
+			b.crystal(Transform3D(Basis.from_euler(Vector3(0, deg_to_rad(sx * 90.0), 0)), Vector3(sx * (xw + 0.009), T.y + 0.03, T.z - 0.05)), 0.04, 0.011, 6, Vector3(sx, 0, 0))
 		for i in 3:
 			var ang := -20.0 - i * 18.0
 			b.blade("trim", Transform3D(Basis.from_euler(Vector3(deg_to_rad(ang), 0, 0)), Vector3(0, T.y + 0.01 - i * 0.012, zb - 0.01)), 0.07 - i * 0.012, 0.016, 0.004, -0.25)
@@ -242,7 +251,7 @@ static func _big_pieces(b: _Builder, kit: Node3D, flex: Array, animal: String, c
 				b.blade("plate", Transform3D(Basis.from_euler(Vector3(deg_to_rad(-55.0), deg_to_rad(sx * 18.0), 0)), Vector3(sx * 0.0135, M.y + head_top * 0.9 + 0.002, head_back - 0.028)), 0.036, 0.011, 0.004, 0.15)
 				# Mane: blades sweeping back along the gun, flaring out on reloads.
 				var mane := _side_node(kit, flex, Vector3(sx * (xw + 0.006), M.y + 0.012, head_back), Vector3(0, 0, 1), sx * -28.0)
-				var mb := _Builder.new(STYLE[animal], crystal_mat, _all_mats())
+				var mb := _Builder.new(STYLE[animal], crystal_mat, _all_mats(_glow))
 				for i in 4:
 					var key := "trim" if i % 2 == 0 else "dark"
 					mb.blade(key, Transform3D(Basis.from_euler(Vector3(deg_to_rad(-6.0 + i * 9.0), deg_to_rad(sx * 6.0), 0)), Vector3(0, 0.012 - i * 0.01, 0)), 0.12 - i * 0.015, 0.016, 0.004, 0.18)
@@ -253,7 +262,7 @@ static func _big_pieces(b: _Builder, kit: Node3D, flex: Array, animal: String, c
 				b.blade("dark", Transform3D(Basis.from_euler(Vector3(deg_to_rad(-12.0), deg_to_rad(sx * 30.0), 0)), Vector3(sx * 0.018, M.y + head_top * 0.5, head_back - 0.02)), 0.05, 0.01, 0.004, 0.25)
 				# Wings on the receiver.
 				var wing := _side_node(kit, flex, Vector3(sx * (xw + 0.006), T.y + 0.06, T.z - 0.06), Vector3(0, 0, 1), sx * -24.0)
-				var wb := _Builder.new(STYLE[animal], crystal_mat, _all_mats())
+				var wb := _Builder.new(STYLE[animal], crystal_mat, _all_mats(_glow))
 				for i in 4:
 					var key := "trim" if i == 0 else ("plate" if i % 2 == 1 else "dark")
 					wb.blade(key, Transform3D(Basis.from_euler(Vector3(deg_to_rad(-35.0 + i * 14.0), deg_to_rad(sx * 14.0), deg_to_rad(sx * -10.0))), Vector3(0, 0, i * 0.004)), 0.15 - i * 0.022, 0.024 - i * 0.003, 0.004, 0.3)
@@ -262,17 +271,17 @@ static func _big_pieces(b: _Builder, kit: Node3D, flex: Array, animal: String, c
 		"viper":
 			for sx in [-1.0, 1.0]:
 				# Hood: big fanned plates that open like a cobra's hood.
-				var hood := _side_node(kit, flex, Vector3(sx * (xw + 0.004), M.y + 0.01, lerpf(M.z, T.z, 0.55)), Vector3(0, 1, 0), sx * 32.0)
-				var hb := _Builder.new(STYLE[animal], crystal_mat, _all_mats())
+				var hood := _side_node(kit, flex, Vector3(sx * (xw + 0.004), M.y + 0.004, lerpf(M.z, T.z, 0.62)), Vector3(0, 1, 0), sx * 32.0)
+				var hb := _Builder.new(STYLE[animal], crystal_mat, _all_mats(_glow))
 				var oval := PackedVector2Array()
 				for i in 20:
 					var t := TAU * float(i) / 20.0
-					oval.append(Vector2(cos(t) * 0.05 + 0.05, sin(t) * 0.03 + (0.012 if cos(t) > 0 else 0.0)))
+					oval.append(Vector2(cos(t) * 0.038 + 0.04, sin(t) * 0.024 + (0.008 if cos(t) > 0 else 0.0)))
 				hb.extrude("plate", Transform3D(Basis.from_euler(Vector3(0, deg_to_rad(sx * 6.0), 0)), Vector3(sx * 0.006, 0, 0)), oval, 0.004)
 				var rim := PackedVector2Array()
 				for p in oval:
-					rim.append(Vector2(0.05 + (p.x - 0.05) * 1.12, p.y * 1.15))
-				hb.extrude("dark", Transform3D(Basis.from_euler(Vector3(0, deg_to_rad(sx * 6.0), 0)), Vector3(sx * 0.003, 0, 0)), rim, 0.003)
+					rim.append(Vector2(0.04 + (p.x - 0.04) * 1.14, p.y * 1.18))
+				hb.extrude("trim", Transform3D(Basis.from_euler(Vector3(0, deg_to_rad(sx * 6.0), 0)), Vector3(sx * 0.003, 0, 0)), rim, 0.003)
 				for i in 3:
 					hb.crystal(Transform3D(Basis.from_euler(Vector3(0, deg_to_rad(sx * 90.0), 0)), Vector3(sx * 0.009, 0.012 - i * 0.01, 0.03 + i * 0.022)), 0.014, 0.005)
 				for i in 4:
@@ -291,7 +300,7 @@ static func _big_pieces(b: _Builder, kit: Node3D, flex: Array, animal: String, c
 			# Wings on the stock.
 			for sx in [-1.0, 1.0]:
 				var wing := _side_node(kit, flex, Vector3(sx * (xw + 0.006), T.y + 0.05, T.z + 0.06), Vector3(0, 0, 1), sx * -22.0)
-				var wb := _Builder.new(STYLE[animal], crystal_mat, _all_mats())
+				var wb := _Builder.new(STYLE[animal], crystal_mat, _all_mats(_glow))
 				for i in 5:
 					var key := "plate" if i % 2 == 0 else "trim"
 					wb.blade(key, Transform3D(Basis.from_euler(Vector3(deg_to_rad(-50.0 + i * 13.0), deg_to_rad(sx * 10.0), deg_to_rad(sx * -12.0))), Vector3(0, 0, i * 0.006)), 0.16 - i * 0.02, 0.02, 0.004, 0.25)
@@ -360,56 +369,43 @@ static func _local_to(ancestor: Node3D, node: Node3D) -> Transform3D:
 	return t
 
 
-static func mat(key: String) -> Material:
-	if _mats.has(key):
-		return _mats[key]
-	var m := StandardMaterial3D.new()
-	m.cull_mode = BaseMaterial3D.CULL_BACK
-	match key:
-		"gold":
-			m.albedo_color = Color(1.0, 0.8, 0.36)
-			m.metallic = 1.0
-			m.roughness = 0.18
-			m.emission_enabled = true
-			m.emission = Color(0.42, 0.27, 0.06)
-		"silver":
-			m.albedo_color = Color(0.9, 0.92, 0.95)
-			m.metallic = 1.0
-			m.roughness = 0.16
-			m.emission_enabled = true
-			m.emission = Color(0.16, 0.17, 0.19)
-		"black":
-			m.albedo_color = Color(0.08, 0.08, 0.09)
-			m.metallic = 0.9
-			m.roughness = 0.2
-		"white":
-			m.albedo_color = Color(0.93, 0.95, 0.98)
-			m.metallic = 0.1
-			m.roughness = 0.3
-		"crimson":
-			m.albedo_color = Color(0.5, 0.05, 0.04)
-			m.metallic = 0.7
-			m.roughness = 0.28
-		"emerald":
-			m.albedo_color = Color(0.04, 0.38, 0.2)
-			m.metallic = 0.55
-			m.roughness = 0.22
-		"pearl":
-			m.albedo_color = Color(0.95, 0.97, 1.0)
-			m.metallic = 0.25
-			m.roughness = 0.22
-		_:
-			m.albedo_color = Color(0.55, 0.75, 0.92)
-			m.metallic = 0.85
-			m.roughness = 0.2
-	_mats[key] = m
+const METAL := preload("res://game/evo/evo_metal.gdshader")
+
+## [base colour, metal (0 enamel .. 1 polished), roughness, glowing veins]
+const FINISH := {
+	"gold": [Color(1.0, 0.78, 0.34), 1.0, 0.16, 0.0],
+	"silver": [Color(0.93, 0.95, 0.98), 1.0, 0.12, 0.0],
+	"black": [Color(0.22, 0.22, 0.25), 1.0, 0.1, 0.0],
+	"white": [Color(0.86, 0.88, 0.92), 0.0, 0.25, 0.35],
+	"crimson": [Color(0.62, 0.06, 0.04), 0.35, 0.2, 0.45],
+	"emerald": [Color(0.05, 0.5, 0.25), 0.45, 0.16, 0.45],
+	"pearl": [Color(0.97, 0.97, 1.0), 0.15, 0.2, 0.35],
+	"ice": [Color(0.62, 0.82, 0.97), 0.85, 0.12, 0.0],
+}
+
+
+static func mat(key: String, glow: Color = Color.BLACK) -> Material:
+	var ck := "%s|%s" % [key, glow.to_html()]
+	if _mats.has(ck):
+		return _mats[ck]
+	var f: Array = FINISH.get(key, FINISH["silver"])
+	var m := ShaderMaterial.new()
+	m.shader = METAL
+	m.set_shader_parameter("base_color", f[0])
+	m.set_shader_parameter("metal", f[1])
+	m.set_shader_parameter("rough", f[2])
+	m.set_shader_parameter("veins", f[3])
+	m.set_shader_parameter("glow", glow)
+	if key == "gold":
+		m.set_shader_parameter("tint_sky", Color(1.0, 0.95, 0.82))
+	_mats[ck] = m
 	return m
 
 
-static func _all_mats() -> Dictionary:
+static func _all_mats(glow: Color = Color.BLACK) -> Dictionary:
 	var d := {}
-	for k in ["gold", "silver", "black", "white", "crimson", "emerald", "pearl", "ice"]:
-		d[k] = mat(k)
+	for k: String in FINISH.keys():
+		d[k] = mat(k, glow)
 	return d
 
 
@@ -469,45 +465,97 @@ class _Builder:
 		return String(style.get(k, k))
 
 	## A 2D profile (x = along the gun, y = up) extruded sideways.
-	func extrude(k: String, xf: Transform3D, poly: PackedVector2Array, thick: float) -> void:
+	## A 2D profile (x = along the gun, y = up) extruded sideways, with a
+	## chamfered (bevelled) edge on both faces so the rims catch the light.
+	func extrude(k: String, xf: Transform3D, poly: PackedVector2Array, thick: float, bevel: float = -1.0) -> void:
 		var key := _key(k)
-		var idx := Geometry2D.triangulate_polygon(poly)
-		if idx.is_empty():
-			return
+		if _signed_area(poly) < 0.0:
+			poly = poly.duplicate()
+			poly.reverse()
 		var h := thick * 0.5
+		if bevel < 0.0:
+			bevel = minf(thick * 0.45, _min_extent(poly) * 0.18)
+		var inner := _inset(poly, bevel) if bevel > 0.0005 else poly
+		var hb := h - bevel * 0.7 if bevel > 0.0005 else h
+		var idx := Geometry2D.triangulate_polygon(inner)
+		if idx.is_empty():
+			inner = poly
+			hb = h
+			idx = Geometry2D.triangulate_polygon(poly)
+			if idx.is_empty():
+				return
 		var P := func(p: Vector2, x: float) -> Vector3:
 			return xf * Vector3(x, p.y, p.x)
 		var nx := (xf.basis * Vector3(1, 0, 0)).normalized()
 		for i in range(0, idx.size(), 3):
-			var p0 := poly[idx[i]]
-			var p1 := poly[idx[i + 1]]
-			var p2 := poly[idx[i + 2]]
+			var p0 := inner[idx[i]]
+			var p1 := inner[idx[i + 1]]
+			var p2 := inner[idx[i + 2]]
 			tri(key, P.call(p0, h), P.call(p1, h), P.call(p2, h), nx)
 			tri(key, P.call(p0, -h), P.call(p1, -h), P.call(p2, -h), -nx)
-		var c2 := Vector2.ZERO
-		for p in poly:
-			c2 += p
-		c2 /= float(poly.size())
-		var center: Vector3 = P.call(c2, 0.0)
+		var cnt := poly.size()
+		for i in cnt:
+			var j := (i + 1) % cnt
+			var a := poly[i]
+			var c := poly[j]
+			var e := c - a
+			var out2 := Vector2(e.y, -e.x).normalized()
+			var out3 := (xf.basis * Vector3(0, out2.y, out2.x)).normalized()
+			# Side wall.
+			_quad(key, P.call(a, hb), P.call(c, hb), P.call(c, -hb), P.call(a, -hb), out3)
+			if hb < h:
+				var ai := inner[i]
+				var ci := inner[j]
+				_quad(key, P.call(ai, h), P.call(ci, h), P.call(c, hb), P.call(a, hb), (out3 + nx).normalized())
+				_quad(key, P.call(ai, -h), P.call(ci, -h), P.call(c, -hb), P.call(a, -hb), (out3 - nx).normalized())
+
+	func _quad(key: String, a: Vector3, b: Vector3, c: Vector3, d: Vector3, expect: Vector3) -> void:
+		var n := (b - a).cross(d - a)
+		if n.length_squared() < 1e-16:
+			n = (c - b).cross(a - b)
+			if n.length_squared() < 1e-16:
+				return
+		n = n.normalized()
+		if n.dot(expect) < 0.0:
+			n = -n
+		tri(key, a, b, c, n)
+		tri(key, a, c, d, n)
+
+	static func _signed_area(poly: PackedVector2Array) -> float:
+		var s := 0.0
 		for i in poly.size():
 			var a := poly[i]
-			var c := poly[(i + 1) % poly.size()]
-			var a0: Vector3 = P.call(a, h)
-			var a1: Vector3 = P.call(a, -h)
-			var c0: Vector3 = P.call(c, h)
-			var c1: Vector3 = P.call(c, -h)
-			var mid := (a0 + c1) * 0.5
-			var n := (c0 - a0).cross(a1 - a0)
-			if n.length_squared() < 1e-14:
-				continue
-			n = n.normalized()
-			# Point away from the profile's centre.
-			var out := mid - center
-			out -= nx * out.dot(nx)
-			if n.dot(out) < 0.0:
-				n = -n
-			tri(key, a0, c0, c1, n)
-			tri(key, a0, c1, a1, n)
+			var b := poly[(i + 1) % poly.size()]
+			s += a.x * b.y - b.x * a.y
+		return s * 0.5
+
+	static func _min_extent(poly: PackedVector2Array) -> float:
+		var lo := poly[0]
+		var hi := poly[0]
+		for p in poly:
+			lo = Vector2(minf(lo.x, p.x), minf(lo.y, p.y))
+			hi = Vector2(maxf(hi.x, p.x), maxf(hi.y, p.y))
+		return minf(hi.x - lo.x, hi.y - lo.y)
+
+	## Moves every corner of a counter-clockwise polygon inward by d (mitred).
+	static func _inset(poly: PackedVector2Array, d: float) -> PackedVector2Array:
+		var out := PackedVector2Array()
+		var n := poly.size()
+		for i in n:
+			var a := poly[(i - 1 + n) % n]
+			var p := poly[i]
+			var c := poly[(i + 1) % n]
+			var e1 := (p - a).normalized()
+			var e2 := (c - p).normalized()
+			var n1 := Vector2(e1.y, -e1.x)
+			var n2 := Vector2(e2.y, -e2.x)
+			var m := n1 + n2
+			if m.length_squared() < 1e-8:
+				m = n1
+			m = m.normalized()
+			var k := d / maxf(0.35, m.dot(n1))
+			out.append(p - m * k)
+		return out
 
 	## Chamfered plate (length along z, height along y), centred at c.
 	func plate(k: String, c: Vector3, length: float, height: float, thick: float, chamfer: float) -> void:
@@ -558,9 +606,43 @@ class _Builder:
 		var poly := PackedVector2Array([Vector2(-size.z * 0.5, -size.y * 0.5), Vector2(size.z * 0.5, -size.y * 0.5), Vector2(size.z * 0.5, size.y * 0.5), Vector2(-size.z * 0.5, size.y * 0.5)])
 		extrude(k, xf, poly, size.x)
 
-	## Faceted crystal pointing along local -Z.
-	func crystal(xf: Transform3D, length: float, radius: float, sides: int = 6) -> void:
+	## Faceted crystal pointing along local -Z. With `socket` (the surface
+	## normal it sits on) it gets a gold bezel underneath, like a set gem.
+	func crystal(xf: Transform3D, length: float, radius: float, sides: int = 6, socket: Vector3 = Vector3.ZERO) -> void:
 		crystal_mat_key("crystal", xf, length, radius, sides)
+		if socket != Vector3.ZERO:
+			var nx := socket.normalized()
+			var ax := -(xf.basis * Vector3(0, 0, 1))
+			ax = (ax - nx * ax.dot(nx))
+			if ax.length() < 0.01:
+				ax = Vector3(0, 0, 1) - nx * nx.z
+			ax = ax.normalized()
+			var ay := ax.cross(nx).normalized()
+			var bxf := Transform3D(Basis(nx, ay, ax), xf.origin - nx * radius * 0.35)
+			var l := length * 0.62
+			var w := radius * 1.9
+			var poly := PackedVector2Array([Vector2(-l, 0), Vector2(-l * 0.45, w), Vector2(l * 0.45, w), Vector2(l, 0), Vector2(l * 0.45, -w), Vector2(-l * 0.45, -w)])
+			extrude("trim", bxf, poly, radius * 0.7)
+
+	## Gold filigree: a flat spiral curl in the local (z, y) plane.
+	func curl(k: String, xf: Transform3D, radius: float, turns: float, width: float, thick: float) -> void:
+		var top := PackedVector2Array()
+		var bot := PackedVector2Array()
+		var n := int(18 * turns) + 4
+		for i in n + 1:
+			var t := float(i) / n
+			var r := radius * (1.0 - 0.75 * t)
+			var a := t * turns * TAU
+			var c := Vector2(cos(a), sin(a)) * r
+			var nn := Vector2(cos(a), sin(a))
+			var w := width * (1.0 - 0.6 * t) * 0.5
+			top.append(c + nn * w)
+			bot.append(c - nn * w)
+		var poly := PackedVector2Array()
+		poly.append_array(top)
+		bot.reverse()
+		poly.append_array(bot)
+		extrude(k, xf, poly, thick, 0.0)
 
 	func crystal_mat_key(k: String, xf: Transform3D, length: float, radius: float, sides: int = 6) -> void:
 		var key := "crystal" if k == "crystal" else _key(k)

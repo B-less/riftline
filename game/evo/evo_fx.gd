@@ -9,6 +9,7 @@ extends Node3D
 const Evo := preload("res://game/evo/evo.gd")
 const Shapes := preload("res://game/evo/evo_shapes.gd")
 const SKIN := preload("res://game/evo/evo_skin.gdshader")
+const PAINT := preload("res://game/evo/evo_paint.gdshader")
 
 const STYLE := {"wolf": 0.0, "dragon": 1.0, "viper": 2.0, "phoenix": 3.0}
 
@@ -105,6 +106,17 @@ static func apply_skin(mesh: MeshInstance3D, gun: String, level: int) -> ShaderM
 	mat.set_shader_parameter("gun_len", maxf(aabb.size.x, maxf(aabb.size.y, aabb.size.z)))
 	mat.set_shader_parameter("z_front", aabb.position.z)
 	mesh.material_overlay = mat
+	if level >= 5:
+		# Full Evo livery: the gun is repainted, with the glow drawn on top.
+		var paint := ShaderMaterial.new()
+		paint.shader = PAINT
+		paint.set_shader_parameter("style", float(STYLE.get(th["animal"], 0.0)))
+		paint.set_shader_parameter("coverage", 1.0)
+		paint.set_shader_parameter("gun_len", maxf(aabb.size.x, maxf(aabb.size.y, aabb.size.z)))
+		paint.set_shader_parameter("z_front", aabb.position.z)
+		paint.set_shader_parameter("y_mid", aabb.get_center().y)
+		paint.next_pass = mat
+		mesh.material_overlay = paint
 	return mat
 
 
