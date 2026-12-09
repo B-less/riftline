@@ -1,0 +1,36 @@
+plugins { id 'com.android.application' }
+
+android {
+    namespace 'com.wifishare.app'
+    compileSdk 34
+    defaultConfig {
+        applicationId 'com.wifishare.app'
+        minSdk 24
+        targetSdk 34
+        versionCode 1
+        versionName '1.0.0'
+    }
+    signingConfigs {
+        release {
+            storeFile file('wifishare.jks')
+            storePassword System.getenv('KS_PASS') ?: 'wifishare'
+            keyAlias 'wifishare'
+            keyPassword System.getenv('KS_PASS') ?: 'wifishare'
+        }
+    }
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig signingConfigs.release
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    lint { abortOnError false; checkReleaseBuilds false }
+}
+
+dependencies {
+    implementation 'com.google.zxing:core:3.5.3'
+}

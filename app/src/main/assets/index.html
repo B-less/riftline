@@ -1,0 +1,418 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b1220">
+<title>WiFi Share</title>
+<style>
+:root{--bg:#0b1220;--panel:#111a2e;--panel2:#16213a;--line:#24314f;--text:#e6ecf7;--mute:#8d9ab5;--acc:#3dd6b0;--acc2:#2bb393;--warn:#f5b84a;--bad:#f2667a;--r:14px}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--text);font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+button,input{font:inherit;color:inherit}
+a{color:var(--acc)}
+.wrap{max-width:1180px;margin:0 auto;padding:18px 16px 80px}
+header{display:flex;align-items:center;gap:12px;margin-bottom:16px}
+.logo{width:38px;height:38px;border-radius:11px;background:linear-gradient(135deg,var(--acc),#3a8bff);display:grid;place-items:center;flex:none}
+.logo svg{width:22px;height:22px}
+h1{font-size:19px;margin:0}
+.sub{color:var(--mute);font-size:13px}
+.grid{display:grid;grid-template-columns:1fr;gap:16px}
+@media(min-width:960px){.grid.host{grid-template-columns:360px 1fr}}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:16px}
+.card h2{font-size:14px;text-transform:uppercase;letter-spacing:.06em;color:var(--mute);margin:0 0 12px;font-weight:600}
+.btn{border:1px solid var(--line);background:var(--panel2);border-radius:10px;padding:8px 13px;cursor:pointer;display:inline-flex;align-items:center;gap:7px;white-space:nowrap}
+.btn:hover{border-color:#3a4d78}
+.btn.pri{background:var(--acc);color:#05231b;border-color:var(--acc);font-weight:600}
+.btn.pri:hover{background:var(--acc2)}
+.btn.sm{padding:5px 10px;font-size:13px}
+.btn:disabled{opacity:.5;cursor:default}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.pill{display:inline-flex;align-items:center;gap:6px;border-radius:99px;padding:3px 10px;font-size:12.5px;font-weight:600}
+.pill.ok{background:#123a33;color:var(--acc)}.pill.warn{background:#3d2f12;color:var(--warn)}.pill.bad{background:#3d1620;color:var(--bad)}.pill.mute{background:var(--panel2);color:var(--mute)}
+.url{font:600 17px ui-monospace,Consolas,monospace;word-break:break-all}
+.qr{background:#fff;border-radius:12px;padding:8px;width:180px;height:180px;margin:10px 0}
+.qr img{width:100%;height:100%}
+.pin{font:700 30px ui-monospace,Consolas,monospace;letter-spacing:.18em}
+.switch{display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-top:1px solid var(--line)}
+.switch:first-of-type{border-top:0}
+.tog{position:relative;width:42px;height:24px;flex:none}
+.tog input{opacity:0;width:0;height:0}
+.tog span{position:absolute;inset:0;background:#2a3657;border-radius:99px;cursor:pointer;transition:.2s}
+.tog span:before{content:"";position:absolute;width:18px;height:18px;left:3px;top:3px;background:#fff;border-radius:50%;transition:.2s}
+.tog input:checked+span{background:var(--acc)}
+.tog input:checked+span:before{transform:translateX(18px)}
+.share{display:flex;gap:10px;align-items:center;padding:8px 0;border-top:1px solid var(--line)}
+.share:first-child{border-top:0}
+.share .p{flex:1;min-width:0;font-size:13px;color:var(--mute);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.share b{display:block;color:var(--text);font-size:14px;overflow:hidden;text-overflow:ellipsis}
+.x{background:none;border:0;color:var(--mute);cursor:pointer;font-size:18px;padding:2px 6px}
+.x:hover{color:var(--bad)}
+.toolbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px}
+.crumbs{display:flex;gap:4px;align-items:center;flex-wrap:wrap;font-size:14px;flex:1;min-width:200px}
+.crumbs a{color:var(--text);text-decoration:none;padding:3px 7px;border-radius:7px;cursor:pointer}
+.crumbs a:hover{background:var(--panel2)}
+.crumbs span{color:var(--mute)}
+.search{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:7px 11px;min-width:0;width:200px}
+.list{border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.item{display:grid;grid-template-columns:28px 34px 1fr auto auto;gap:8px;align-items:center;padding:9px 12px;border-top:1px solid var(--line);background:var(--panel)}
+.item:first-child{border-top:0}
+.item:hover{background:var(--panel2)}
+.item .nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:pointer}
+.item .nm small{display:block;color:var(--mute);font-size:12px}
+.item .sz{color:var(--mute);font-size:13px;text-align:right;min-width:70px}
+.ic{width:30px;height:30px;border-radius:8px;display:grid;place-items:center;font-size:10px;font-weight:700;letter-spacing:.02em}
+.ic.dir{background:#1d3a66;color:#8cc0ff}
+.ic.f{background:#25304b;color:#b9c4dc}
+.ic.img{background:#3a2550;color:#d9a7ff}.ic.vid{background:#4b2330;color:#ff9fb0}.ic.aud{background:#203f37;color:#7fe0c4}.ic.doc{background:#1f3550;color:#8fc4ff}.ic.zip{background:#4a3a1c;color:#ffd27a}.ic.app{background:#3a3a3a;color:#ddd}
+input[type=checkbox].ck{width:18px;height:18px;accent-color:var(--acc);cursor:pointer}
+.empty{padding:40px 16px;text-align:center;color:var(--mute)}
+.selbar{white-space:nowrap;position:fixed;left:50%;bottom:16px;transform:translateX(-50%);background:#1b2848;border:1px solid #33467a;border-radius:14px;padding:10px 12px;display:flex;gap:10px;align-items:center;box-shadow:0 10px 30px #0008;z-index:5}
+.hidden{display:none!important}
+.drop{border:2px dashed var(--acc);border-radius:12px;padding:20px;text-align:center;color:var(--acc);margin-bottom:10px}
+.up{font-size:13px;color:var(--mute);margin-top:6px}
+.bar{height:6px;background:var(--panel2);border-radius:9px;overflow:hidden;margin-top:4px}
+.bar i{display:block;height:100%;background:var(--acc);width:0}
+.log{font-size:13px;max-height:220px;overflow:auto}
+.log div{padding:4px 0;border-top:1px solid var(--line);color:var(--mute)}
+.log div:first-child{border-top:0}
+.log b{color:var(--text);font-weight:500}
+.fwbox{border-radius:10px;padding:10px 12px;font-size:13.5px;margin-bottom:10px}
+.fwbox.ok{background:#0f2e29}.fwbox.warn{background:#2f2511}.fwbox.bad{background:#341520}.fwbox.mute{background:var(--panel2)}
+.login{max-width:360px;margin:12vh auto 0;text-align:center}
+.login input{width:100%;text-align:center;font:700 30px ui-monospace,Consolas,monospace;letter-spacing:.3em;padding:12px;background:var(--panel2);border:1px solid var(--line);border-radius:12px;margin:16px 0 10px}
+.msg{color:var(--bad);min-height:20px;font-size:14px}
+.banner{border-radius:12px;padding:12px 14px;font-size:14px;display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+.banner.warn{background:#3d2f12;color:#ffd892}.banner.info{background:#16294a;color:#b9d4ff}
+.modal{position:fixed;inset:0;background:#000a;z-index:20;display:flex;align-items:flex-end;justify-content:center}
+.sheet{background:var(--panel);border:1px solid var(--line);border-radius:18px 18px 0 0;width:100%;max-width:640px;max-height:88vh;display:flex;flex-direction:column}
+.sheet .hd{padding:14px 16px;border-bottom:1px solid var(--line)}
+.sheet .bd{overflow:auto;flex:1}
+.sheet .ft{padding:12px 16px;border-top:1px solid var(--line);display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap}
+.fsrow{display:flex;gap:10px;align-items:center;padding:10px 16px;border-top:1px solid var(--line);cursor:pointer}
+.fsrow:first-child{border-top:0}.fsrow:hover{background:var(--panel2)}
+.fsrow .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fsrow small{color:var(--mute)}
+.toast{position:fixed;top:16px;right:16px;background:#1b2848;border:1px solid #33467a;padding:10px 14px;border-radius:12px;z-index:9;max-width:340px;box-shadow:0 10px 30px #0008}
+.addr{font-size:13px;color:var(--mute);margin-top:4px}
+.addr button{background:none;border:0;color:var(--acc);cursor:pointer;padding:0;font:inherit}
+@media(max-width:600px){.item{grid-template-columns:24px 30px 1fr auto;padding:9px 8px}.item .sz{display:none}.search{width:100%}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="logo"><svg viewBox="0 0 24 24" fill="none" stroke="#05231b" stroke-width="2.4" stroke-linecap="round"><path d="M2 8.5a15 15 0 0 1 20 0"/><path d="M5.5 12a10 10 0 0 1 13 0"/><path d="M9 15.5a5 5 0 0 1 6 0"/><circle cx="12" cy="19" r="1.3" fill="#05231b"/></svg></div>
+    <div><h1>WiFi Share</h1><div class="sub" id="subtitle">Connecting...</div></div>
+  </header>
+
+  <div id="loginView" class="login hidden">
+    <div class="card">
+      <h2 style="text-align:center">Enter PIN</h2>
+      <div class="sub">The 6-digit PIN is shown on the PC that is sharing.</div>
+      <form id="loginForm"><input id="pinInput" inputmode="numeric" autocomplete="one-time-code" maxlength="6" autofocus>
+      <div class="msg" id="loginMsg"></div>
+      <button class="btn pri" style="width:100%;justify-content:center">Open shared files</button></form>
+    </div>
+  </div>
+
+  <div id="mainView" class="grid hidden">
+    <aside id="hostPanel" class="hidden" style="display:flex;flex-direction:column;gap:16px">
+      <div class="card">
+        <h2>Connect other devices</h2>
+        <div class="sub">On the same Wi-Fi, open this on a phone or PC (or scan):</div>
+        <div class="url" id="mainUrl">-</div>
+        <div class="qr"><img id="qrImg" alt="QR code"></div>
+        <div id="otherAddrs" class="addr"></div>
+        <div style="margin-top:12px" class="sub">PIN</div>
+        <div class="row"><div class="pin" id="pinShow">------</div><button class="btn sm" id="newPinBtn">New PIN</button></div>
+        <div class="row hidden andro" style="margin-top:12px"><button class="btn sm" id="shareLinkBtn">Send link</button><button class="btn sm" id="stopBtn" style="color:var(--bad)">Stop sharing</button></div>
+      </div>
+
+      <div class="card">
+        <h2 id="fwTitle">Firewall</h2>
+        <div id="fwBox" class="fwbox mute">Checking...</div>
+        <div class="row"><button class="btn sm" id="fwCheck">Check again</button><button class="btn sm pri" id="fwFix">Fix firewall</button>
+          <button class="btn sm hidden andro" id="wifiBtn">Wi-Fi settings</button><button class="btn sm hidden andro" id="hotBtn">Hotspot settings</button></div>
+        <div class="sub" style="margin-top:8px" id="fwNote">Fixing asks Windows for admin permission once.</div>
+      </div>
+
+      <div class="card">
+        <h2>Settings</h2>
+        <label class="switch"><span>Require PIN</span><span class="tog"><input type="checkbox" id="setPin"><span></span></span></label>
+        <label class="switch"><span>Let others upload files</span><span class="tog"><input type="checkbox" id="setUpload"><span></span></span></label>
+        <label class="switch" id="fwSwitch"><span>Auto-fix firewall on start</span><span class="tog"><input type="checkbox" id="setFw"><span></span></span></label>
+      </div>
+
+      <div class="card">
+        <h2>Recent activity</h2>
+        <div class="log" id="log"><div>Nothing yet.</div></div>
+      </div>
+    </aside>
+
+    <section style="display:flex;flex-direction:column;gap:16px;min-width:0">
+      <div id="banners" style="display:flex;flex-direction:column;gap:10px"></div>
+      <div class="card hidden" id="sharesCard">
+        <h2>What you're sharing</h2>
+        <div id="shareList"></div>
+        <div class="row" style="margin-top:10px">
+          <button class="btn sm pri" id="addFolder">+ Add folder</button>
+          <button class="btn sm" id="addFile">+ Add file</button>
+          <form id="addPathForm" class="row" style="flex:1;min-width:220px"><input class="search" id="addPath" placeholder="or paste a path, e.g. D:\Movies" style="flex:1"><button class="btn sm">Add</button></form>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="toolbar">
+          <div class="crumbs" id="crumbs"></div>
+          <input class="search" id="filter" placeholder="Search this folder">
+          <button class="btn sm hidden" id="uploadBtn">Upload</button>
+          <button class="btn sm" id="refresh" title="Refresh">&#x21bb;</button>
+          <input type="file" id="fileInput" multiple class="hidden">
+        </div>
+        <div id="dropZone" class="drop hidden">Drop files here to upload</div>
+        <div id="uploads"></div>
+        <div class="list" id="list"></div>
+      </div>
+    </section>
+  </div>
+</div>
+
+<div class="selbar hidden" id="selbar"><span id="selCount"></span><button class="btn sm pri" id="dlSel">Download as .zip</button><button class="btn sm" id="clearSel">Clear</button></div>
+<div class="toast hidden" id="toast"></div>
+<div class="modal hidden" id="fsModal">
+  <div class="sheet">
+    <div class="hd"><div class="row" style="justify-content:space-between"><b id="fsTitle">Choose what to share</b><button class="x" id="fsClose">&times;</button></div>
+      <div class="sub" id="fsPath" style="word-break:break-all;margin-top:4px"></div></div>
+    <div class="bd" id="fsList"></div>
+    <div class="ft"><button class="btn sm" id="fsUp">&#8593; Up</button><button class="btn sm pri" id="fsPickDir">Share this folder</button></div>
+  </div>
+</div>
+
+<script>
+const $ = s => document.querySelector(s);
+const state = { path: '/', items: [], sel: new Set(), host: false, canUpload: false, crumbs: [] };
+
+function toast(t, ms = 3500) { const el = $('#toast'); el.textContent = t; el.classList.remove('hidden'); clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.add('hidden'), ms); }
+function esc(s) { return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+function size(n) { if (n == null) return ''; const u = ['B', 'KB', 'MB', 'GB', 'TB']; let i = 0; while (n >= 1024 && i < 4) { n /= 1024; i++; } return (i ? n.toFixed(n < 10 ? 1 : 0) : n) + ' ' + u[i]; }
+function when(t) { const d = new Date(t); return d.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }); }
+function ago(t) { const s = (Date.now() - t) / 1000; return s < 60 ? 'just now' : s < 3600 ? Math.floor(s / 60) + ' min ago' : Math.floor(s / 3600) + ' h ago'; }
+
+async function api(url, opts = {}) {
+  const r = await fetch(url, opts);
+  let d = {}; try { d = await r.json(); } catch {}
+  if (r.status === 401) { showLogin(); throw new Error(d.error || 'PIN required'); }
+  if (!r.ok) throw new Error(d.error || r.statusText);
+  return d;
+}
+const admin = (route, body = {}) => api('/api/admin/' + route, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-WifiShare': '1' }, body: JSON.stringify(body) });
+
+function icon(it) {
+  if (it.dir) return '<div class="ic dir">DIR</div>';
+  const ext = (it.name.split('.').pop() || '').toLowerCase();
+  const map = { img: 'jpg jpeg png gif webp bmp heic svg', vid: 'mp4 mkv avi mov wmv webm m4v 3gp', aud: 'mp3 wav m4a aac flac ogg wma', doc: 'pdf doc docx xls xlsx ppt pptx txt csv rtf odt', zip: 'zip rar 7z tar gz iso', app: 'exe msi apk bat' };
+  for (const [k, v] of Object.entries(map)) if (v.split(' ').includes(ext)) return `<div class="ic ${k}">${esc(ext.slice(0, 4).toUpperCase())}</div>`;
+  return `<div class="ic f">${esc((ext && it.name.includes('.') ? ext : 'FILE').slice(0, 4).toUpperCase())}</div>`;
+}
+
+function dlUrl(p) { return '/dl?path=' + encodeURIComponent(p); }
+function download(href) { const a = document.createElement('a'); a.href = href; a.download = ''; document.body.appendChild(a); a.click(); a.remove(); }
+
+async function load(p = state.path) {
+  try {
+    const d = await api('/api/list?path=' + encodeURIComponent(p));
+    state.path = d.path; state.items = d.items; state.crumbs = d.crumbs; state.canUpload = d.canUpload; state.sel.clear();
+    location.hash = encodeURIComponent(d.path);
+    render();
+  } catch (e) { if (!/PIN/.test(e.message)) { toast(e.message); if (p !== '/') load('/'); } }
+}
+
+function render() {
+  const c = $('#crumbs');
+  c.innerHTML = `<a data-p="/">All shared</a>` + state.crumbs.map(x => `<span>/</span><a data-p="${esc(x.path)}">${esc(x.name)}</a>`).join('');
+  const f = $('#filter').value.trim().toLowerCase();
+  const items = state.items.filter(i => !f || i.name.toLowerCase().includes(f));
+  $('#uploadBtn').classList.toggle('hidden', !(state.canUpload && state.path !== '/'));
+  const L = $('#list');
+  if (!items.length) { L.innerHTML = `<div class="empty">${state.path === '/' ? 'Nothing is shared yet.' : f ? 'No matches.' : 'This folder is empty.'}</div>`; }
+  else L.innerHTML = items.map((it, i) => `
+    <div class="item" data-i="${i}">
+      <input type="checkbox" class="ck" ${state.sel.has(it.path) ? 'checked' : ''} ${it.missing ? 'disabled' : ''}>
+      ${icon(it)}
+      <div class="nm" title="${esc(it.name)}">${esc(it.name)}<small>${it.dir ? 'Folder' : size(it.size)}${it.mtime ? ' · ' + when(it.mtime) : ''}</small></div>
+      <div class="sz">${it.dir ? '' : size(it.size)}</div>
+      <button class="btn sm dl" ${it.missing ? 'disabled' : ''}>${it.dir ? 'Zip ↓' : 'Download'}</button>
+    </div>`).join('');
+  L.querySelectorAll('.item').forEach(row => {
+    const it = items[+row.dataset.i];
+    row.querySelector('.nm').onclick = () => it.dir ? load(it.path) : download(dlUrl(it.path));
+    row.querySelector('.dl').onclick = () => { download(dlUrl(it.path)); toast(it.dir ? `Zipping "${it.name}"... the download starts in a moment.` : `Downloading "${it.name}"`); };
+    row.querySelector('.ck').onchange = e => { e.target.checked ? state.sel.add(it.path) : state.sel.delete(it.path); updSel(); };
+  });
+  updSel();
+}
+function updSel() { const n = state.sel.size; $('#selbar').classList.toggle('hidden', !n); $('#selCount').textContent = `${n} selected`; }
+
+$('#crumbs').onclick = e => { const a = e.target.closest('a'); if (a) load(a.dataset.p); };
+$('#filter').oninput = render;
+$('#refresh').onclick = () => { load(); if (state.host) refreshHost(); };
+$('#clearSel').onclick = () => { state.sel.clear(); render(); };
+$('#dlSel').onclick = () => {
+  const qs = [...state.sel].map(p => 'p=' + encodeURIComponent(p)).join('&');
+  const name = state.crumbs.length ? state.crumbs[state.crumbs.length - 1].name : 'WiFi Share';
+  download('/zip?' + qs + '&name=' + encodeURIComponent(name));
+  toast('Zipping selected items... the download starts in a moment.');
+};
+
+// ---------- upload ----------
+$('#uploadBtn').onclick = () => $('#fileInput').click();
+$('#fileInput').onchange = e => { uploadFiles([...e.target.files]); e.target.value = ''; };
+let dragN = 0;
+addEventListener('dragenter', e => { if (!state.canUpload || state.path === '/') return; dragN++; $('#dropZone').classList.remove('hidden'); e.preventDefault(); });
+addEventListener('dragleave', () => { if (--dragN <= 0) { dragN = 0; $('#dropZone').classList.add('hidden'); } });
+addEventListener('dragover', e => e.preventDefault());
+addEventListener('drop', e => { e.preventDefault(); dragN = 0; $('#dropZone').classList.add('hidden'); if (state.canUpload && state.path !== '/') uploadFiles([...e.dataTransfer.files]); });
+async function uploadFiles(files) {
+  for (const f of files) {
+    const box = document.createElement('div'); box.className = 'up';
+    box.innerHTML = `${esc(f.name)} <span>0%</span><div class="bar"><i></i></div>`; $('#uploads').appendChild(box);
+    await new Promise(res => {
+      const x = new XMLHttpRequest();
+      x.open('POST', '/api/upload?path=' + encodeURIComponent(state.path));
+      x.setRequestHeader('X-Filename', encodeURIComponent(f.name));
+      x.upload.onprogress = e => { if (e.lengthComputable) { const p = Math.round(e.loaded / e.total * 100); box.querySelector('span').textContent = p + '%'; box.querySelector('i').style.width = p + '%'; } };
+      x.onload = () => { box.querySelector('span').textContent = x.status === 200 ? 'done' : 'failed: ' + (JSON.parse(x.responseText || '{}').error || x.status); res(); };
+      x.onerror = () => { box.querySelector('span').textContent = 'failed'; res(); };
+      x.send(f);
+    });
+    setTimeout(() => box.remove(), 4000);
+  }
+  load();
+}
+
+// ---------- login ----------
+function showLogin() { $('#mainView').classList.add('hidden'); $('#loginView').classList.remove('hidden'); $('#pinInput').focus(); }
+$('#loginForm').onsubmit = async e => {
+  e.preventDefault(); $('#loginMsg').textContent = '';
+  try { await api('/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pin: $('#pinInput').value.trim() }) }); start(); }
+  catch (er) { $('#loginMsg').textContent = er.message === 'PIN required' ? 'Wrong PIN' : er.message; $('#loginView').classList.remove('hidden'); }
+};
+
+// ---------- host panel ----------
+let lastQr = '';
+function paintHost(s) {
+  const a = s.addresses[0];
+  $('#mainUrl').textContent = a ? a.url : 'No Wi-Fi connection found';
+  if (a && a.url !== lastQr) { lastQr = a.url; $('#qrImg').src = '/api/qr?u=' + encodeURIComponent(a.url); }
+  $('#otherAddrs').innerHTML = s.addresses.length > 1 ? 'Other addresses: ' + s.addresses.slice(1).map(x => `<button data-u="${esc(x.url)}" title="${esc(x.name)}">${esc(x.url)}</button>`).join(', ') : (a ? 'Network: ' + esc(a.name) : 'Connect this PC to Wi-Fi, or turn on Windows Mobile hotspot.');
+  $('#otherAddrs').querySelectorAll('button').forEach(b => b.onclick = () => { $('#mainUrl').textContent = b.dataset.u; $('#qrImg').src = '/api/qr?u=' + encodeURIComponent(b.dataset.u); lastQr = b.dataset.u; });
+  $('#pinShow').textContent = s.requirePin ? s.pin : 'OFF';
+  $('#setPin').checked = s.requirePin; $('#setUpload').checked = s.allowUpload; $('#setFw').checked = s.autoFixFirewall;
+  const fw = s.firewall, cls = { ok: 'ok', 'needs-fix': 'warn', blocked: 'bad', checking: 'mute', 'n/a': 'mute', unknown: 'warn' }[fw.state] || 'mute';
+  const lbl = { ok: 'OK', 'needs-fix': 'Needs fix', blocked: 'Blocked', checking: 'Checking', 'n/a': 'N/A', unknown: 'Unknown' }[fw.state] || fw.state;
+  const nets = (fw.networks || []).map(n => `${esc(n.alias)}: ${esc(n.category)}`).join(' · ');
+  $('#fwBox').className = 'fwbox ' + cls;
+  $('#fwBox').innerHTML = `<span class="pill ${cls}">${lbl}</span><div style="margin-top:6px">${esc(fw.detail)}</div>${nets ? `<div class="sub" style="margin-top:4px">${nets}</div>` : ''}`;
+  $('#fwFix').classList.toggle('hidden', fw.state === 'ok' || fw.state === 'n/a');
+  $('#shareList').innerHTML = s.shares.length ? s.shares.map(x => `
+    <div class="share"><div class="ic ${x.dir ? 'dir' : 'f'}">${x.dir ? 'DIR' : 'FILE'}</div>
+    <div class="p"><b>${esc(x.name)}${x.exists ? '' : ' <span class="pill bad">missing</span>'}</b>${esc(x.path)}</div>
+    <button class="btn sm" data-open="${x.id}">Open</button><button class="x" data-rm="${x.id}" title="Stop sharing">&times;</button></div>`).join('') : '<div class="sub">Nothing shared. Add a folder or file.</div>';
+  $('#shareList').querySelectorAll('[data-rm]').forEach(b => b.onclick = async () => { paintHost(await admin('remove-share', { id: b.dataset.rm })); load('/'); });
+  $('#shareList').querySelectorAll('[data-open]').forEach(b => b.onclick = () => admin('open', { id: b.dataset.open }));
+  $('#log').innerHTML = s.activity.length ? s.activity.map(x => `<div><b>${esc(x.ip)}</b> ${esc(x.action)} ${esc(x.what)} · ${ago(x.t)}</div>`).join('') : '<div>Nothing yet.</div>';
+  $('#subtitle').textContent = `Sharing from ${s.computer} · port ${s.port}`;
+  paintAndroid(s);
+}
+async function refreshHost() { try { paintHost(await api('/api/status')); } catch {} }
+$('#newPinBtn').onclick = async () => { paintHost(await admin('settings', { newPin: true })); toast('New PIN made. Devices must enter it again.'); };
+$('#setPin').onchange = async e => paintHost(await admin('settings', { requirePin: e.target.checked }));
+$('#setUpload').onchange = async e => { paintHost(await admin('settings', { allowUpload: e.target.checked })); load(); };
+$('#setFw').onchange = async e => paintHost(await admin('settings', { autoFixFirewall: e.target.checked }));
+$('#fwCheck').onclick = async () => { $('#fwBox').innerHTML = 'Checking...'; paintHost(await admin('firewall-check')); };
+$('#fwFix').onclick = async () => {
+  const b = $('#fwFix'); b.disabled = true; b.textContent = 'Click "Yes" on the Windows prompt...';
+  try { const s = await admin('firewall-fix'); paintHost(s); toast(s.result.message, 6000); } catch (e) { toast(e.message); }
+  b.disabled = false; b.textContent = 'Fix firewall';
+};
+async function addShare(body, btn) {
+  if (btn) { btn.disabled = true; var t = btn.textContent; btn.textContent = 'Choose in the window that opened...'; }
+  try { const s = await admin('add-share', body); paintHost(s); if (s.added?.length) toast('Now sharing: ' + s.added.join(', ')); load('/'); }
+  catch (e) { toast(e.message, 5000); }
+  if (btn) { btn.disabled = false; btn.textContent = t; }
+}
+$('#addFolder').onclick = e => window.AndroidApp ? fsOpen('folder') : addShare({ pick: 'folder' }, e.target);
+$('#addFile').onclick = e => window.AndroidApp ? fsOpen('file') : addShare({ pick: 'file' }, e.target);
+$('#addPathForm').onsubmit = e => { e.preventDefault(); const v = $('#addPath').value.trim(); if (v) { addShare({ paths: [v] }); $('#addPath').value = ''; } };
+
+// ---------- android ----------
+const A = window.AndroidApp;
+const fs = { path: '', parent: null, mode: 'folder' };
+async function fsOpen(mode) { fs.mode = mode; $('#fsTitle').textContent = mode === 'folder' ? 'Choose a folder to share' : 'Tap a file to share it'; $('#fsPickDir').classList.toggle('hidden', mode !== 'folder'); $('#fsModal').classList.remove('hidden'); fsLoad(''); }
+function fsClose() { $('#fsModal').classList.add('hidden'); }
+async function fsLoad(p) {
+  try {
+    const d = await admin('fs-list', { path: p });
+    fs.path = d.path; fs.parent = d.parent;
+    $('#fsPath').textContent = d.path || 'Storage';
+    $('#fsUp').disabled = d.parent == null; $('#fsPickDir').disabled = !d.path;
+    const items = fs.mode === 'folder' ? d.items : d.items;
+    $('#fsList').innerHTML = items.length ? items.map((it, i) => `<div class="fsrow" data-i="${i}">${icon(it)}<div class="nm">${esc(it.name)}${it.dir ? '' : '<br><small>' + size(it.size) + '</small>'}</div>${it.dir ? '<span class="sub">&rsaquo;</span>' : fs.mode === 'file' ? '<span class="btn sm">Share</span>' : ''}</div>`).join('') : '<div class="empty">Empty folder</div>';
+    $('#fsList').querySelectorAll('.fsrow').forEach(r => r.onclick = () => {
+      const it = items[+r.dataset.i];
+      if (it.dir) fsLoad(it.path);
+      else if (fs.mode === 'file') { fsClose(); addShare({ paths: [it.path] }); }
+    });
+  } catch (e) { toast(e.message, 5000); }
+}
+$('#fsClose').onclick = fsClose;
+$('#fsModal').onclick = e => { if (e.target.id === 'fsModal') fsClose(); };
+$('#fsUp').onclick = () => fs.parent != null && fsLoad(fs.parent);
+$('#fsPickDir').onclick = () => { if (fs.path) { fsClose(); addShare({ paths: [fs.path] }); } };
+window.androidBack = () => {
+  if (!$('#fsModal').classList.contains('hidden')) { if (fs.parent != null) fsLoad(fs.parent); else fsClose(); return true; }
+  if (state.crumbs.length) { load(state.crumbs.length > 1 ? state.crumbs[state.crumbs.length - 2].path : '/'); return true; }
+  return false;
+};
+window.refreshHost = () => { if (state.host) refreshHost(); };
+if (A) {
+  $('#wifiBtn').onclick = () => A.wifiSettings();
+  $('#hotBtn').onclick = () => A.hotspotSettings();
+  $('#shareLinkBtn').onclick = () => A.shareLink($('#mainUrl').textContent + (state.pin ? '  (PIN ' + state.pin + ')' : ''));
+  $('#stopBtn').onclick = () => A.stopSharing();
+}
+function paintAndroid(s) {
+  if (s.platform !== 'android') return;
+  state.pin = s.requirePin ? s.pin : '';
+  document.querySelectorAll('.andro').forEach(e => e.classList.toggle('hidden', !A));
+  $('#fwTitle').textContent = 'Network';
+  $('#fwFix').classList.add('hidden');
+  $('#fwSwitch').classList.add('hidden');
+  $('#fwNote').textContent = 'No router? Turn on this phone\'s Hotspot and connect the other device to it.';
+  $('#addPathForm').classList.add('hidden');
+  document.querySelectorAll('[data-open]').forEach(b => b.classList.add('hidden'));
+  const b = [];
+  if (!s.storageOk) b.push(`<div class="banner warn"><span><b>Allow file access</b> so WiFi Share can share your folders.</span><button class="btn sm pri" onclick="AndroidApp.requestStorage()">Allow</button></div>`);
+  if (!s.batteryOk) b.push(`<div class="banner info"><span>Keep sharing when the screen is off.</span><button class="btn sm" onclick="AndroidApp.requestBattery()">Allow</button></div>`);
+  $('#banners').innerHTML = A ? b.join('') : '';
+}
+
+// ---------- start ----------
+async function start() {
+  const h = await api('/api/hello');
+  state.host = h.host;
+  $('#subtitle').textContent = `Files shared from ${h.computer}`;
+  if (!h.authed) return showLogin();
+  $('#loginView').classList.add('hidden'); $('#mainView').classList.remove('hidden');
+  if (h.host) {
+    $('#mainView').classList.add('host'); $('#hostPanel').classList.remove('hidden'); $('#sharesCard').classList.remove('hidden');
+    refreshHost(); setInterval(refreshHost, 4000);
+  }
+  let p = '/'; try { p = decodeURIComponent(location.hash.slice(1)) || '/'; } catch {}
+  load(p);
+}
+start().catch(e => toast(e.message));
+</script>
+</body>
+</html>
