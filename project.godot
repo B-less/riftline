@@ -37,6 +37,19 @@ rl_detail={
 "value": 1.0
 }
 
+rl_lite_sun_dir={
+"type": "vec3",
+"value": Vector3(0, 1, 0)
+}
+rl_lite_sun_col={
+"type": "color",
+"value": Color(1, 1, 1, 1)
+}
+rl_lite_amb={
+"type": "color",
+"value": Color(0.5, 0.5, 0.5, 1)
+}
+
 rl_bake_on={
 "type": "float",
 "value": 0.0

@@ -6,6 +6,30 @@ const Prof := preload("res://game/util/prof.gd")
 ## Phase 1 greybox), props, backdrop, sea and graphics presets, all from code.
 
 const SURFACE_SHADER := preload("res://game/surface.gdshader")
+const SURFACE_LITE := preload("res://game/surface_lite.gdshader")
+
+## Every surface material ever made (map, props, viewmodels). On Low they all
+## switch to the lite shader (no PBR lighting, two texture reads).
+static var _surface_mats: Array[ShaderMaterial] = []
+static var lite := false
+
+
+static func is_surface(mat: Material) -> bool:
+	return mat is ShaderMaterial and ((mat as ShaderMaterial).shader == SURFACE_SHADER or (mat as ShaderMaterial).shader == SURFACE_LITE)
+
+
+static func _register(m: ShaderMaterial) -> void:
+	_surface_mats.append(m)
+	m.shader = SURFACE_LITE if lite else SURFACE_SHADER
+
+
+## Switch every surface material between the full and the lite shader.
+static func set_lite(on: bool) -> void:
+	lite = on
+	var sh := SURFACE_LITE if on else SURFACE_SHADER
+	for m in _surface_mats:
+		if is_instance_valid(m) and m.shader != sh:
+			m.shader = sh
 const WATER_SHADER := preload("res://game/water.gdshader")
 const FENCE_SHADER := preload("res://game/fence.gdshader")
 const SETTINGS_PATH := "user://graphics.cfg"
@@ -125,7 +149,7 @@ func _make_noise_textures() -> void:
 
 func _surface(type: int, params: Dictionary) -> ShaderMaterial:
 	var m := ShaderMaterial.new()
-	m.shader = SURFACE_SHADER
+	_register(m)
 	m.set_shader_parameter("surface_type", type)
 	m.set_shader_parameter("noise_fine", _tex_fine)
 	m.set_shader_parameter("noise_macro", _tex_macro)
@@ -260,11 +284,12 @@ static func unit_cube() -> BoxMesh:
 
 ## Material copy flagged for scaled unit cubes (edge wear reads the size from the transform).
 static func box_material(mat: Material) -> Material:
-	if not (mat is ShaderMaterial) or (mat as ShaderMaterial).shader != SURFACE_SHADER:
+	if not is_surface(mat):
 		return mat
 	if _box_variants.has(mat):
 		return _box_variants[mat]
 	var v := (mat as ShaderMaterial).duplicate() as ShaderMaterial
+	_register(v)
 	v.set_shader_parameter("unit_box", true)
 	_box_variants[mat] = v
 	return v
@@ -344,11 +369,12 @@ static var _merged_variants: Dictionary = {}
 
 
 static func merged_material(mat: Material) -> Material:
-	if not (mat is ShaderMaterial) or (mat as ShaderMaterial).shader != SURFACE_SHADER:
+	if not is_surface(mat):
 		return mat
 	if _merged_variants.has(mat):
 		return _merged_variants[mat]
 	var v := (mat as ShaderMaterial).duplicate() as ShaderMaterial
+	_register(v)
 	v.set_shader_parameter("merged", true)
 	_merged_variants[mat] = v
 	return v
@@ -1126,6 +1152,11 @@ func apply_quality(q: int, save: bool = true) -> void:
 	env.fog_aerial_perspective = 0.0 if low else 0.45
 	env.fog_sun_scatter = 0.0 if low else 0.35
 	RenderingServer.viewport_set_use_occlusion_culling(vp.get_viewport_rid(), not low)
+	# Low: every surface uses the lite shader (simple lighting, 2 texture reads).
+	RenderingServer.global_shader_parameter_set("rl_lite_sun_dir", -sun.global_basis.z.normalized() if sun.is_inside_tree() else Vector3(0, -1, 0))
+	RenderingServer.global_shader_parameter_set("rl_lite_sun_col", sun.light_color * sun.light_energy)
+	RenderingServer.global_shader_parameter_set("rl_lite_amb", env.ambient_light_color * env.ambient_light_energy)
+	set_lite(low)
 	_res_max = vp.scaling_3d_scale
 	_res = _res_max
 	RenderingServer.global_shader_parameter_set("rl_detail", float(quality))
