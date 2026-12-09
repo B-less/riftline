@@ -248,8 +248,10 @@ func _setup_menu() -> void:
 		game.local_name = menu.player_name()
 		_enter_game()
 		game.start_practice(d, n, ffa, map)
-		if ffa:
-			touch_hud.toast("FREE-FOR-ALL  •  First to %d kills wins" % MatchScript.KILL_LIMIT, 4.0)
+		if map == "hope":
+			touch_hud.toast("HOPELITE  •  1V1 DUEL  •  First to %d kills" % game.kill_limit() if ffa else "HOPELITE  •  1V1 DUEL", 4.0)
+		elif ffa:
+			touch_hud.toast("FREE-FOR-ALL  •  First to %d kills wins" % game.kill_limit(), 4.0)
 	)
 	menu.br_requested.connect(func(d: int, ts: int) -> void:
 		game.local_name = menu.player_name()
@@ -281,6 +283,10 @@ func _setup_menu() -> void:
 			menu.set_status(err)
 			return
 		_enter_game()
+	)
+	# Kill cam takes over the screen: hide the touch controls while it runs.
+	game.killcam.active_changed.connect(func(on: bool) -> void:
+		touch_hud.visible = (not on) and game.mode != MatchScript.Mode.MENU and not menu.visible
 	)
 	game.mode_changed.connect(func(m: int) -> void:
 		if m == MatchScript.Mode.MENU:
@@ -1718,6 +1724,7 @@ class TouchHUD extends CanvasLayer:
 	var _toast_t: float = 0.0
 	var _score_panel: PanelContainer
 	var _score_grid: GridContainer
+	var _score_title: Label
 	var _net_label: Label
 	var _vignette: TextureRect
 	var _dmg_flash: float = 0.0
@@ -1729,6 +1736,8 @@ class TouchHUD extends CanvasLayer:
 
 	var _joystick: VirtualJoystick
 	var _buttons: Dictionary = {}
+	var _ammo_prompt: Label
+	var _ammo_prompt_t: float = 0.0
 	var _layout_data: Dictionary = {}
 
 	var _look_finger: int = -1
@@ -1812,6 +1821,21 @@ class TouchHUD extends CanvasLayer:
 		# Drawn first, so the sniper scope's black surround sits UNDER the
 		# joystick and buttons instead of covering them.
 		move_child.call_deferred(_crosshair, 0)
+		# Ammo prompt under the crosshair: LOW AMMO / RELOAD / NO AMMO.
+		_ammo_prompt = Label.new()
+		_ammo_prompt.name = "AmmoPrompt"
+		_ammo_prompt.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_ammo_prompt.set_anchors_preset(Control.PRESET_CENTER)
+		_ammo_prompt.offset_left = -260.0
+		_ammo_prompt.offset_right = 260.0
+		_ammo_prompt.offset_top = 58.0
+		_ammo_prompt.offset_bottom = 104.0
+		_ammo_prompt.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		_ammo_prompt.add_theme_font_size_override("font_size", 26)
+		_ammo_prompt.add_theme_constant_override("outline_size", 7)
+		_ammo_prompt.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.85))
+		_ammo_prompt.visible = false
+		add_child(_ammo_prompt)
 
 	func _draw_crosshair() -> void:
 		var c := _crosshair.size * 0.5
@@ -2096,7 +2120,8 @@ class TouchHUD extends CanvasLayer:
 		var sv := VBoxContainer.new()
 		_score_panel.add_child(sv)
 		var st := Label.new()
-		st.text = "SCOREBOARD   (first to %d kills)" % MatchScript.KILL_LIMIT
+		st.text = "SCOREBOARD"
+		_score_title = st
 		st.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		sv.add_child(st)
 		_score_grid = GridContainer.new()
@@ -2237,6 +2262,8 @@ class TouchHUD extends CanvasLayer:
 	func _refresh_scores() -> void:
 		if game == null or _score_grid == null:
 			return
+		if _score_title != null:
+			_score_title.text = "SCOREBOARD   (first to %d kills)" % game.kill_limit()
 		for c in _score_grid.get_children():
 			c.queue_free()
 		for h in ["PLAYER", "KILLS", "DEATHS"]:
@@ -2289,6 +2316,51 @@ class TouchHUD extends CanvasLayer:
 			_ammo_label.text = "/ %d" % int(w["reserve"])
 		var low := not weapons.is_melee() and int(w["ammo"]) <= int(int(w["def"]["mag"]) * 0.25)
 		_mag_label.add_theme_color_override("font_color", Color(1.0, 0.45, 0.35) if low else Color(0.97, 0.98, 1.0))
+
+	## Tells you when the magazine runs low or empty, and what to do about it.
+	func _update_ammo_prompt(delta: float) -> void:
+		if _ammo_prompt == null:
+			return
+		_ammo_prompt_t += delta
+		var text := ""
+		var col := Color(1, 1, 1)
+		var pulse := false
+		var reload_hint := false
+		var dead := game != null and not game.alive
+		if weapons != null and not weapons.weapons.is_empty() and not weapons.is_melee() and not dead and not weapons.is_scoped():
+			var w: Dictionary = weapons.current()
+			var ammo := int(w["ammo"])
+			var reserve := int(w["reserve"])
+			var mag := int(w["def"]["mag"])
+			if String(weapons.action_kind) == "reload":
+				text = "RELOADING..."
+				col = Color(0.85, 0.9, 1.0)
+			elif ammo <= 0 and reserve > 0:
+				text = "RELOAD"
+				col = Color(1.0, 0.35, 0.3)
+				pulse = true
+				reload_hint = true
+			elif ammo <= 0:
+				var other := false
+				for o: Dictionary in weapons.weapons:
+					if o != w and not bool(o["def"].get("melee", false)) and int(o["ammo"]) + int(o["reserve"]) > 0:
+						other = true
+				text = "NO AMMO  •  %s" % ("SWITCH WEAPON" if other else "PICK UP A GUN")
+				col = Color(1.0, 0.3, 0.25)
+				pulse = true
+			elif ammo <= maxi(1, int(mag * 0.25)):
+				text = "LOW AMMO" if reserve > 0 else "LAST BULLETS  •  NO SPARE AMMO"
+				col = Color(1.0, 0.8, 0.3)
+				reload_hint = reserve > 0
+		_ammo_prompt.visible = text != ""
+		if text != "":
+			_ammo_prompt.text = text
+			var a := 0.55 + 0.45 * absf(sin(_ammo_prompt_t * 5.0)) if pulse else 1.0
+			_ammo_prompt.add_theme_color_override("font_color", Color(col.r, col.g, col.b, a))
+		# Make the reload button glow while a reload is needed.
+		if _buttons.has("reload"):
+			var rb: Control = _buttons["reload"]
+			rb.modulate = Color(1.0, 0.55 + 0.45 * absf(sin(_ammo_prompt_t * 5.0)), 0.5, 1.0) if reload_hint else Color(1, 1, 1, 1)
 
 	func _on_hit_confirmed(killed: bool, headshot: bool) -> void:
 		_hit_t = 0.0
@@ -2451,6 +2523,17 @@ class TouchHUD extends CanvasLayer:
 				bake_check.button_pressed = bool(bake_node.get("enabled"))
 				bake_check.toggled.connect(func(on: bool) -> void: bake_node.call("set_enabled", on))
 				vbox.add_child(bake_check)
+
+			var kc_check := CheckButton.new()
+			kc_check.text = "Kill cam (replay of how you were eliminated)"
+			var kc_cfg := ConfigFile.new()
+			kc_cfg.load("user://graphics.cfg")
+			kc_check.button_pressed = bool(kc_cfg.get_value("gameplay", "kill_cam", true))
+			kc_check.toggled.connect(func(on: bool) -> void:
+				if game != null:
+					game.killcam.call("set_enabled", on)
+			)
+			vbox.add_child(kc_check)
 
 			var perf_btn := Button.new()
 			perf_btn.text = "Run performance test (30 s, stay in the match)"
@@ -2728,6 +2811,7 @@ class TouchHUD extends CanvasLayer:
 		if player == null:
 			return
 		_hit_t += delta
+		_update_ammo_prompt(delta)
 		if not visible:
 			return
 		_toast_t -= delta
@@ -2744,7 +2828,7 @@ class TouchHUD extends CanvasLayer:
 		if _dead_t >= 0.0:
 			_dead_t += delta
 		if _dead_t >= 0.0 and _over_t < 0.0:
-			var left := maxf(0.0, MatchScript.RESPAWN_TIME - _dead_t)
+			var left := maxf(0.0, float(game.respawn_left())) if game != null else 0.0
 			_death_label.text = "%s\nRespawning in %.0f" % [_death_text, ceil(left)] if left > 0.0 else "%s\nRespawning..." % _death_text
 		if _over_t >= 0.0:
 			_over_t += delta
@@ -2768,7 +2852,7 @@ class TouchHUD extends CanvasLayer:
 					var tl: float = game.time_left()
 					var rows: Array = game.scoreboard()
 					var lead := int(rows[0]["kills"]) if not rows.is_empty() else 0
-					_net_label.text = "FFA  %d:%02d  •  YOU %d  •  LEAD %d/%d" % [int(tl) / 60, int(tl) % 60, game.kills, lead, MatchScript.KILL_LIMIT]
+					_net_label.text = "FFA  %d:%02d  •  YOU %d  •  LEAD %d/%d" % [int(tl) / 60, int(tl) % 60, game.kills, lead, game.kill_limit()]
 				MatchScript.Mode.PRACTICE:
 					_net_label.text = "PRACTICE %s  •  %d bots  •  %d kills" % [MatchScript.DIFFICULTY_NAMES[game.difficulty], game._bots.size(), game.kills]
 				_:

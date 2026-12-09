@@ -52,7 +52,7 @@ func _init(p_world: Node) -> void:
 	m["dot"] = dot
 	var lens := StandardMaterial3D.new()
 	lens.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	lens.albedo_color = Color(0.45, 0.6, 0.65, 0.12)
+	lens.albedo_color = Color(0.45, 0.6, 0.65, 0.05)   # nearly clear glass
 	lens.metallic = 0.3
 	lens.roughness = 0.05
 	m["lens"] = lens
@@ -207,7 +207,7 @@ func _red_dot(parent: Node3D, y: float, z: float, width: float) -> void:
 	box(parent, Vector3(0, y - 0.017, z - 0.022), Vector3(width, 0.006, 0.006), "metal")
 	var lens := MeshInstance3D.new()
 	var q := QuadMesh.new()
-	q.size = Vector2(width - 0.006, 0.036)
+	q.size = Vector2(width - 0.006, 0.04)
 	lens.mesh = q
 	lens.position = Vector3(0, y + 0.002, z - 0.022)
 	lens.material_override = m["lens"]

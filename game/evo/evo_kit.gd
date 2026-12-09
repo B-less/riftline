@@ -150,7 +150,7 @@ static func build(gun: String, level: int, glb: Node3D, mag_node: Node3D = null,
 	kit.add_child(static_part)
 	# Themed sight (first-person only: third-person guns have no optic model).
 	if optic != "":
-		kit.add_child(_optic(animal, th["a"], th["b"], S, optic, crystal_mat))
+		kit.add_child(_optic(animal, th["a"], th["b"], S, optic, crystal_mat, sight_lift(glb) if optic == "red_dot" else 0.0))
 	kit.set_meta("crystals", [crystal_mat])
 	kit.set_meta("flex", flex)
 	glb.add_child(kit)
@@ -334,21 +334,24 @@ static func _big_pieces(_b_static: _Builder, kit: Node3D, flex: Array, animal: S
 ## Special sight for a skin: a dressed-up red dot (frame, fins, gems and a
 ## themed reticle) or a dressed-up sniper scope (gold bands, fins, gems).
 ## `S` is the scope rail point in .glb space.
-static func _optic(animal: String, a: Color, bcol: Color, S: Vector3, optic: String, crystal_mat: ShaderMaterial) -> Node3D:
+static func _optic(animal: String, a: Color, bcol: Color, S: Vector3, optic: String, crystal_mat: ShaderMaterial, lift: float = 0.0) -> Node3D:
 	var b := _Builder.new(STYLE[animal], crystal_mat, _all_mats(_glow))
 	var root := Node3D.new()
 	root.name = "EvoOptic"
 	if optic == "red_dot":
-		var o := Vector3(0, S.y + 0.029, S.z - 0.01)
+		var o := Vector3(0, S.y + 0.029 + lift, S.z - 0.01)
+		if lift > 0.002:
+			# Riser block under the sight.
+			b.box("dark", Transform3D(Basis.IDENTITY, Vector3(0, S.y + 0.005 + lift * 0.5, o.z)), Vector3(0.024, lift + 0.01, 0.046))
 		for sx in [-1.0, 1.0]:
-			var side := o + Vector3(sx * 0.0245, 0.0, 0.0)
+			var side := o + Vector3(sx * 0.0285, 0.0, 0.0)
 			b.armour("plate", side, 0.056, 0.03, 0.003)
 			b.armour("trim", side - Vector3(sx * 0.0012, 0, 0), 0.064, 0.038, 0.002)
 			b.crystal(Transform3D(Basis.from_euler(Vector3(0, deg_to_rad(sx * 90.0), 0)), side + Vector3(sx * 0.003, -0.002, 0.004)), 0.016, 0.005, 6, Vector3(sx, 0, 0))
 		# Gold frame around the front of the lens.
 		var fz := o.z - 0.026
-		b.box("trim", Transform3D(Basis.IDENTITY, Vector3(0, o.y + 0.0225, fz)), Vector3(0.046, 0.004, 0.006))
-		b.box("trim", Transform3D(Basis.IDENTITY, Vector3(0, o.y - 0.02, fz)), Vector3(0.046, 0.004, 0.006))
+		b.box("trim", Transform3D(Basis.IDENTITY, Vector3(0, o.y + 0.0245, fz)), Vector3(0.056, 0.004, 0.006))
+		b.box("trim", Transform3D(Basis.IDENTITY, Vector3(0, o.y - 0.022, fz)), Vector3(0.056, 0.004, 0.006))
 		# Crest on top.
 		var top := o + Vector3(0, 0.026, 0.006)
 		match animal:
@@ -371,7 +374,7 @@ static func _optic(animal: String, a: Color, bcol: Color, S: Vector3, optic: Str
 		root.add_child(part)
 		# Themed reticle in the lens (replaces the plain red dot).
 		var q := QuadMesh.new()
-		q.size = Vector2(0.032, 0.032)
+		q.size = Vector2(0.026, 0.026)
 		var rm := ShaderMaterial.new()
 		rm.shader = RETICLE
 		rm.set_shader_parameter("style", float(RETICLE_STYLE.get(animal, 0.0)))
@@ -422,7 +425,7 @@ static func build_skin_optic(skin: String, glb: Node3D, optic: String) -> Node3D
 	var a := Color(1.0, 0.35, 0.05)
 	var bcol := Color(1.0, 0.8, 0.3)
 	_glow = a
-	var n := _optic(skin, a, bcol, an["scope"], optic, _crystal_mat(a))
+	var n := _optic(skin, a, bcol, an["scope"], optic, _crystal_mat(a), sight_lift(glb) if optic == "red_dot" else 0.0)
 	glb.add_child(n)
 	return n
 
@@ -455,6 +458,37 @@ static func _profile_top(prof: PackedVector2Array, u: float) -> float:
 # ==============================================================================
 # Anchors and materials
 # ==============================================================================
+
+static var _lift_cache: Dictionary = {}
+
+## How far a red dot must sit above the rail so the gun's own iron sights stay
+## in the bottom of the lens instead of blocking the view through it.
+static func sight_lift(glb: Node3D) -> float:
+	var mis := glb.find_children("*", "MeshInstance3D", true, false)
+	if mis.is_empty():
+		return 0.0
+	var mi: MeshInstance3D = mis[0]
+	if mi.mesh == null:
+		return 0.0
+	var key := mi.mesh.resource_path if mi.mesh.resource_path != "" else str(mi.mesh.get_instance_id())
+	if _lift_cache.has(key):
+		return float(_lift_cache[key])
+	var an := _anchors(glb)
+	var lift := 0.0
+	if not an.is_empty():
+		var S: Vector3 = an["scope"]
+		var xf := _local_to(glb, mi)
+		var top := -INF
+		for si in mi.mesh.get_surface_count():
+			for v: Vector3 in mi.mesh.surface_get_arrays(si)[Mesh.ARRAY_VERTEX]:
+				var w := xf * v
+				if absf(w.x) < 0.018 and (w.z > S.z + 0.02 or w.z < S.z - 0.06):
+					top = maxf(top, w.y)
+		if top > -INF:
+			lift = clampf(top + 0.014 - (S.y + 0.029), 0.0, 0.04)
+	_lift_cache[key] = lift
+	return lift
+
 
 static func _anchors(glb: Node3D) -> Dictionary:
 	var sks := glb.find_children("*", "Skeleton3D", true, false)

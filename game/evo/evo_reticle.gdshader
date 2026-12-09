@@ -6,7 +6,7 @@ render_mode unshaded, blend_add, depth_draw_never, cull_disabled, shadows_disabl
 
 uniform float style = 0.0;
 uniform vec4 col : source_color = vec4(0.3, 0.8, 1.0, 1.0);
-uniform float intensity = 1.8;
+uniform float intensity = 1.15;
 
 float seg(vec2 p, vec2 a, vec2 b) {
 	vec2 pa = p - a;
@@ -76,9 +76,10 @@ float reticle(vec2 p) {
 void fragment() {
 	vec2 p = (UV - 0.5) * vec2(2.0, -2.0);
 	float d = reticle(p);
-	float m = 1.0 - smoothstep(0.0, 0.03, d);
-	float halo = (1.0 - smoothstep(0.0, 0.18, d)) * 0.35;
-	float flick = 0.9 + 0.1 * sin(TIME * 7.0);
+	// Crisp lines and only a faint halo, so the target behind stays easy to see.
+	float m = 1.0 - smoothstep(0.0, 0.025, d);
+	float halo = (1.0 - smoothstep(0.0, 0.1, d)) * 0.12;
+	float flick = 0.95 + 0.05 * sin(TIME * 7.0);
 	// Unshaded: the colour goes straight to the screen (added on top of the lens).
-	ALBEDO = col.rgb * (m * 1.6 + halo) * intensity * flick;
+	ALBEDO = col.rgb * (m * 1.25 + halo) * intensity * flick;
 }

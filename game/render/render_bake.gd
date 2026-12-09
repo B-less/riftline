@@ -21,6 +21,7 @@ const M_FAR := 403.0          # far - near must match BAKE_M_RANGE (shade mask)
 const AREAS := {
 	"port": {"center": Vector3(0, 0, 0), "half": 64.0, "ymin": -4.0, "ymax": 46.0},
 	"br": {"center": Vector3(1600, 0, 0), "half": 194.0, "ymin": -8.0, "ymax": 72.0},
+	"hope": {"center": Vector3(0, 0, -1600), "half": 34.0, "ymin": -2.0, "ymax": 12.0},
 }
 
 ## Shadow darkness and AO per quality preset (Low, Medium, High).
@@ -176,7 +177,7 @@ func _bake(key: String) -> void:
 	cam_sun.global_transform = Transform3D(sb, origin)
 	cam_sun.current = true
 
-	var h_res := 1024 if key == "port" else 2048
+	var h_res := 1024 if half < 100.0 else 2048
 	var vp_h := _make_vp(Vector2i(h_res, h_res))
 	var cam_h := Camera3D.new()
 	cam_h.projection = Camera3D.PROJECTION_ORTHOGONAL

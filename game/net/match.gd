@@ -24,7 +24,11 @@ const BOT_NAMES := ["BOT ALPHA", "BOT BRAVO", "BOT CHARLIE", "BOT DELTA", "BOT E
 	"BOT INDIA", "BOT JULIET", "BOT KILO", "BOT LIMA", "BOT MIKE", "BOT NOVA"]
 const BRMode := preload("res://game/modes/br_mode.gd")
 const BRMap := preload("res://game/maps/br_map.gd")
+const HopeMap := preload("res://game/maps/hope_map.gd")
+const DUEL_KILL_LIMIT := 10     # HopeLite 1v1: first to 10
 const BR_PLAYERS := 12
+const KillCam := preload("res://game/modes/kill_cam.gd")
+const KILLCAM_RESPAWN := 6.0     # respawn wait when the kill cam runs (skippable)
 
 enum Mode { MENU, PRACTICE, HOST, CLIENT }
 
@@ -53,7 +57,7 @@ var _armor_srv: Dictionary = {}
 var _loot_n: int = 0
 var _port_spawns: Array[Vector3] = []
 var _br_seed: int = 0
-var map_id: String = "port"     # deathmatch map: "port" or "island"
+var map_id: String = "port"     # deathmatch map: "port", "island" or "hope" (HopeLite 1v1)
 var _br_names: Dictionary = {}
 # Waiting lobby before every match
 const LOBBY_BOTS := 8.0
@@ -110,6 +114,9 @@ var _last_dmg_srv: Dictionary = {}
 var _regen_t: float = 0.0
 var _match_over: bool = false
 var _death_fx_t: float = -1.0
+var killcam: Node3D            # KillCam
+var respawn_wait: float = RESPAWN_TIME
+var _death_clock: float = 0.0
 
 
 func setup() -> void:
@@ -124,6 +131,16 @@ func setup() -> void:
 	weapons.grenade_thrown.connect(_on_local_grenade)
 	weapons.fired.connect(_on_local_fired)
 	grenades.exploded.connect(_on_grenade_exploded)
+	killcam = KillCam.new()
+	killcam.name = "KillCam"
+	killcam.set("game", self)
+	killcam.set("world", world)
+	killcam.set("fx", fx)
+	killcam.set("evo_fx", evo_fx)
+	killcam.set("sfx", sfx)
+	add_child(killcam)
+	killcam.skip_pressed.connect(skip_respawn)
+	weapons.fired.connect(func(_from: Vector3, to: Vector3, _idx: int) -> void: killcam.call("note_shot", player, to))
 
 
 # ==============================================================================
@@ -293,6 +310,9 @@ func _apply_map(id: String) -> void:
 			if p.distance_to(centre) < 70.0 and p.y < 0.5 and pts.size() < 24:
 				pts.append(Vector3(p.x, 0.1, p.z))
 		spawn_points.assign(pts)
+	elif id == "hope":
+		var hm := _ensure_hope_map()
+		spawn_points.assign(hm.get("spawn_spots"))
 	else:
 		spawn_points.assign(_port_spawns)
 
@@ -300,7 +320,35 @@ func _apply_map(id: String) -> void:
 func map_centre() -> Vector3:
 	if br != null or map_id == "island":
 		return BRMap.ORIGIN + (Vector3(-45, 0, -40) if br == null else Vector3.ZERO)
+	if map_id == "hope":
+		return HopeMap.ORIGIN
 	return Vector3.ZERO
+
+
+## Half size of the deathmatch play area (x, z) around map_centre().
+func map_half() -> Vector2:
+	if br != null:
+		return Vector2(170, 170)
+	if map_id == "island":
+		return Vector2(75, 75)
+	if map_id == "hope":
+		return Vector2(HopeMap.HALF_X - 1.5, HopeMap.HALF_Z - 1.5)
+	return Vector2(50, 50)
+
+
+func kill_limit() -> int:
+	return DUEL_KILL_LIMIT if map_id == "hope" else KILL_LIMIT
+
+
+func _ensure_hope_map() -> Node3D:
+	var mp := world.get_node_or_null("HopeMap") as Node3D
+	if mp == null:
+		mp = HopeMap.new()
+		mp.name = "HopeMap"
+		mp.set("world", world)
+		world.add_child(mp)
+		mp.call("build")
+	return mp
 
 
 @rpc("authority", "call_remote", "reliable")
@@ -411,11 +459,16 @@ func _br_after_local_death() -> void:
 				mate = b
 				break
 	if mate != null:
-		get_tree().create_timer(2.5).timeout.connect(func() -> void:
-			if br != null and not alive:
+		var watch := func() -> void:
+			if br != null and not alive and is_instance_valid(mate):
+				killcam.call("stop")
 				br.call("spectate", mate)
 				hud_event.emit("spectate", {"name": String(mate.get("bot_name")) if mate.get("bot_name") != null else "TEAMMATE"})
-		)
+		if bool(killcam.get("active")):
+			# Watch the kill cam first, then your teammate.
+			killcam.finished.connect(func() -> void: get_tree().create_timer(1.2).timeout.connect(watch), CONNECT_ONE_SHOT)
+		else:
+			get_tree().create_timer(2.5).timeout.connect(watch)
 
 
 func add_armor(v: int) -> void:
@@ -573,6 +626,8 @@ func join_game(ip: String) -> String:
 
 
 func leave(to_menu: bool = true) -> void:
+	if killcam != null:
+		killcam.call("clear")
 	for b in _bots:
 		if is_instance_valid(b):
 			(b as Node).queue_free()
@@ -645,6 +700,7 @@ func _enemy_positions() -> Array:
 
 
 func _spawn_local(pos: Vector3) -> void:
+	killcam.call("stop")
 	in_lobby = false
 	alive = true
 	health = 100
@@ -674,7 +730,7 @@ func _spawn_local(pos: Vector3) -> void:
 	hud_event.emit("health", {"hp": health})
 
 
-func _local_die(killer: String, weapon: String, head: bool) -> void:
+func _local_die(killer: String, weapon: String, head: bool, killer_node: Node3D = null, killer_hp: int = -1) -> void:
 	if not alive:
 		return
 	_end_emote()
@@ -688,10 +744,57 @@ func _local_die(killer: String, weapon: String, head: bool) -> void:
 		sfx.play("death", -2.0)
 	hud_event.emit("health", {"hp": 0})
 	hud_event.emit("died", {"killer": killer, "weapon": weapon, "head": head})
+	var cam_on := bool(killcam.call("begin", killer_node, {"name": killer, "weapon": weapon, "head": head, "hp": killer_hp}))
+	var by_player := killer_node != null
+	_death_clock = 0.0
+	respawn_wait = KILLCAM_RESPAWN if (cam_on or (is_networked() and by_player)) else RESPAWN_TIME
 	if not is_networked():
-		_respawn_t = RESPAWN_TIME
+		respawn_wait = KILLCAM_RESPAWN if cam_on else RESPAWN_TIME
+		_respawn_t = respawn_wait
+	elif not cam_on and by_player and br == null:
+		# The host waits longer when someone killed you (kill cam); skip that wait.
+		_request_respawn_in(RESPAWN_TIME)
 	if br != null:
 		_br_after_local_death()
+
+
+## Seconds until you respawn (-1 when unknown or no respawn).
+func respawn_left() -> float:
+	if alive or br != null:
+		return -1.0
+	if not is_networked():
+		return _respawn_t
+	if mode == Mode.HOST:
+		return float(_respawn_srv.get(1, -1.0))
+	return maxf(0.0, respawn_wait - _death_clock)
+
+
+## SKIP on the kill cam: respawn now instead of watching.
+func skip_respawn() -> void:
+	killcam.call("stop")
+	if alive or br != null:
+		return
+	_request_respawn_in(0.3)
+
+
+func _request_respawn_in(t: float) -> void:
+	if not is_networked():
+		_respawn_t = minf(_respawn_t, t)
+	elif mode == Mode.HOST:
+		if _respawn_srv.has(1):
+			_respawn_srv[1] = minf(float(_respawn_srv[1]), t)
+	else:
+		respawn_wait = minf(respawn_wait, _death_clock + t)
+		_net_respawn_in.rpc_id(1, t)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _net_respawn_in(t: float) -> void:
+	if mode != Mode.HOST:
+		return
+	var id := multiplayer.get_remote_sender_id()
+	if _respawn_srv.has(id):
+		_respawn_srv[id] = minf(float(_respawn_srv[id]), maxf(0.2, t))
 
 
 ## Practice-mode damage (from hostile bots or your own grenade).
@@ -708,7 +811,8 @@ func damage_local(amount: int, from_pos: Vector3, attacker: String, weapon: Stri
 	_on_local_hurt(from_pos)
 	if health <= 0:
 		_add_feed(attacker, "YOU", weapon, head)
-		_local_die(attacker, weapon, head)
+		var kn: Node3D = attacker_node as Node3D if attacker_node != null and is_instance_valid(attacker_node) else null
+		_local_die(attacker, weapon, head, kn, int(kn.get("health")) if kn != null and kn.get("health") != null else -1)
 		if attacker_node != null and is_instance_valid(attacker_node):
 			attacker_node.set("kills", int(attacker_node.get("kills")) + 1)
 			_check_ffa_win(attacker, int(attacker_node.get("kills")))
@@ -747,7 +851,7 @@ func time_left() -> float:
 
 
 func _check_ffa_win(who: String, score: int) -> void:
-	if ffa and br == null and not _match_over and score >= KILL_LIMIT:
+	if ffa and br == null and not _match_over and score >= kill_limit():
 		_end_ffa(who)
 
 
@@ -800,6 +904,8 @@ func _process_body(delta: float) -> void:
 	if in_lobby and mode == Mode.CLIENT:
 		lobby_left = maxf(0.0, lobby_left - delta)
 	_protect_t -= delta
+	if not alive:
+		_death_clock += delta
 	for e in kill_feed:
 		e["t"] = float(e["t"]) + delta
 	# Death camera: drop and roll.
@@ -982,6 +1088,7 @@ func _net_fired(from: Vector3, to: Vector3, _weapon_idx: int) -> void:
 	var av := _get_avatar(multiplayer.get_remote_sender_id())
 	if av != null:
 		av.call("show_fire", from, to)
+		killcam.call("note_shot", av, to)
 
 
 @rpc("any_peer", "call_remote", "reliable")
@@ -1077,7 +1184,7 @@ func _net_hello(player_name: String, outfit_name: String = "Urban", gun: String 
 	# Tell the newcomer about everyone's current life state, then spawn them.
 	for pid: int in _alive_srv.keys():
 		if pid != id and not bool(_alive_srv[pid]):
-			_net_died.rpc_id(id, pid, 0, "", false, Vector3.ZERO)
+			_net_died.rpc_id(id, pid, 0, "", false, Vector3.ZERO, -1)
 	_net_respawned.rpc(id, _pick_spawn(_all_positions_except(id)))
 
 
@@ -1177,7 +1284,7 @@ func _server_apply_hit(attacker: int, victim: int, dmg: int, head: bool, weapon:
 	if hp <= 0:
 		_alive_srv[victim] = false
 		if br == null:
-			_respawn_srv[victim] = RESPAWN_TIME
+			_respawn_srv[victim] = KILLCAM_RESPAWN if (attacker != victim and weapon != "ZONE") else RESPAWN_TIME
 		if roster.has(victim):
 			roster[victim]["deaths"] = int(roster[victim]["deaths"]) + 1
 		if attacker != victim and roster.has(attacker):
@@ -1185,9 +1292,9 @@ func _server_apply_hit(attacker: int, victim: int, dmg: int, head: bool, weapon:
 		var dir := (_position_of(victim) - _position_of(attacker))
 		dir.y = 0.0
 		var impulse := dir.normalized() * (9.0 if weapon == "FRAG" else 5.0) + Vector3(0, 2.5, 0)
-		_net_died.rpc(victim, attacker, weapon, head, impulse)
+		_net_died.rpc(victim, attacker, weapon, head, impulse, int(_hp.get(attacker, -1)) if attacker != victim else -1)
 		_net_roster.rpc(roster)
-		if br == null and attacker != victim and roster.has(attacker) and int(roster[attacker]["kills"]) >= KILL_LIMIT:
+		if br == null and attacker != victim and roster.has(attacker) and int(roster[attacker]["kills"]) >= kill_limit():
 			_match_over = true
 			_net_match_over.rpc(String(roster[attacker]["name"]))
 			get_tree().create_timer(8.0).timeout.connect(_server_restart_match)
@@ -1206,7 +1313,7 @@ func _net_health(peer: int, hp: int, from_pos: Vector3) -> void:
 
 
 @rpc("authority", "call_local", "reliable")
-func _net_died(victim: int, killer: int, weapon: String, head: bool, impulse: Vector3) -> void:
+func _net_died(victim: int, killer: int, weapon: String, head: bool, impulse: Vector3, killer_hp: int) -> void:
 	var kname := "YOU" if killer == my_id() else String(roster.get(killer, {}).get("name", "?"))
 	var vname := "YOU" if victim == my_id() else String(roster.get(victim, {}).get("name", "?"))
 	var wname: String = weapon
@@ -1215,7 +1322,8 @@ func _net_died(victim: int, killer: int, weapon: String, head: bool, impulse: Ve
 	if br != null:
 		_dead_peers[victim] = true
 	if victim == my_id():
-		_local_die(kname if killer != victim else ("THE ZONE" if weapon == "ZONE" else "YOURSELF"), wname, head)
+		var kav: Node3D = _get_avatar(killer) if (killer != victim and killer != 0) else null
+		_local_die(kname if killer != victim else ("THE ZONE" if weapon == "ZONE" else "YOURSELF"), wname, head, kav, killer_hp)
 	else:
 		var av := _get_avatar(victim)
 		if av != null:

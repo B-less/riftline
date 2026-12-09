@@ -348,8 +348,10 @@ func _pick_patrol_target() -> void:
 		# Hunt: head for the player's rough area (they don't know exactly where).
 		var p: Vector3 = player.global_position
 		_patrol_target = p + Vector3(_rng.randf_range(-12, 12), 0, _rng.randf_range(-12, 12))
-		_patrol_target.x = clampf(_patrol_target.x, -50.0, 50.0)
-		_patrol_target.z = clampf(_patrol_target.z, -50.0, 50.0)
+		var mc: Vector3 = match_node.call("map_centre") if match_node != null else Vector3.ZERO
+		var mh: Vector2 = match_node.call("map_half") if match_node != null else Vector2(50, 50)
+		_patrol_target.x = clampf(_patrol_target.x, mc.x - mh.x, mc.x + mh.x)
+		_patrol_target.z = clampf(_patrol_target.z, mc.z - mh.y, mc.z + mh.y)
 	else:
 		_patrol_target = spawn_points[_rng.randi() % spawn_points.size()] + Vector3(_rng.randf_range(-4, 4), 0, _rng.randf_range(-4, 4))
 	_nav_to(_patrol_target)
@@ -569,6 +571,7 @@ func _fire(dist: float) -> void:
 	var target: Vector3 = player.global_position + Vector3(0, 1.2, 0)
 	if _rng.randf() < chance:
 		var dmg := _rng.randi_range(damage_min, damage_max)
+		_note_shot(target)
 		match_node.call("damage_local", dmg, global_position + Vector3(0, 1.5, 0), bot_name, gun_name, false, self)
 		if fx != null and _rng.randf() < 0.4:
 			fx.tracer(from, target)
@@ -589,9 +592,17 @@ func _fire(dist: float) -> void:
 			fx.impact(end, hit["normal"], surface, col)
 	if fx != null and _rng.randf() < 0.5:
 		fx.tracer(from, end)
+	_note_shot(end)
 	# Near-miss crack when the bullet passes close to the player.
 	if sfx != null and _rng.randf() < 0.4:
 		sfx.play_at("whiz", player.global_position + dir * 0.5, -4.0, 0.2)
+
+
+## Kill cam recording (shots at the player are replayed if they kill you).
+func _note_shot(to: Vector3) -> void:
+	var kc = match_node.get("killcam") if match_node != null else null
+	if kc != null:
+		kc.call("note_shot", self, to)
 
 
 func _match_frozen() -> bool:

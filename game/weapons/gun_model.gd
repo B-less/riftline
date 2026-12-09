@@ -10,6 +10,7 @@ extends RefCounted
 ## driven by proxy nodes, so reloads move the real magazine and bolt.
 
 const PortWorld := preload("res://game/port_world.gd")
+const EvoKit := preload("res://game/evo/evo_kit.gd")
 
 ## Where every gun's trigger is placed in weapon-root space (keeps poses consistent).
 const TRIGGER_AT := Vector3(0, -0.065, 0.035)
@@ -88,8 +89,12 @@ func build(id: String, def: Dictionary) -> Dictionary:
 	var sight := Vector3(0, rail.y + 0.01, rail.z)
 	var optic: String = def["optic"]
 	if optic == "red_dot":
-		var y := rail.y + 0.029
-		models._red_dot(body, y, rail.z - 0.01, 0.04)
+		# Raised on a riser when the gun's own iron sights would block the lens.
+		var lift := EvoKit.sight_lift(glb)
+		var y := rail.y + 0.029 + lift
+		if lift > 0.002:
+			models.box(body, Vector3(0, rail.y + 0.005 + lift * 0.5, rail.z - 0.01), Vector3(0.022, lift + 0.01, 0.04), "metal")
+		models._red_dot(body, y, rail.z - 0.01, 0.05)
 		sight = Vector3(0, y, rail.z - 0.03)
 	elif optic == "scope":
 		sight = _scope(body, rail)
@@ -137,7 +142,7 @@ func build(id: String, def: Dictionary) -> Dictionary:
 		"rh_to_bolt": bolt_pos + Vector3(0.035, 0.005, 0.02) - rh_pos,
 	}
 	# ADS: sight point centred on the eye at a natural distance.
-	var eye_dist := 0.28
+	var eye_dist := 0.22   # red dot: close enough that the lens frames the target
 	if optic == "scope":
 		eye_dist = 0.1
 	elif cls == "pistol":

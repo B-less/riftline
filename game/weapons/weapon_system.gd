@@ -468,7 +468,8 @@ func _update_evo(delta: float) -> void:
 		var speed: float = Vector2(player.velocity.x, player.velocity.z).length()
 		var moving := speed > 0.8
 		var puff := fmod(_time, 1.6) < (0.35 if quality > 0 else 0.15)
-		trail.emitting = (moving or puff) and not showcase_hidden and not is_melee()
+		# No particles drifting across the sight picture while aiming.
+		trail.emitting = (moving or puff) and not showcase_hidden and not is_melee() and ads_w < 0.3
 
 
 ## Swap the primary weapon (from the Loadout screen).

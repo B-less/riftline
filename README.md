@@ -31,9 +31,14 @@ Godot **4.5 or newer** (uses the AgX tonemapper). Mobile renderer.
 ## Game modes
 - **Practice**: you vs hostile bots (Easy / Normal / Hard, 2–8 bots). Bots patrol the port on a navmesh, hunt you, react after a short delay, strafe and fire in bursts, and ragdoll when killed. Health regenerates after 5 s out of combat.
 - **Battle Royale**: 12 players on Riftline Island (solo, duo or squad; bots fill teams). Tap the map to pick your drop, parachute in, loot guns/armor/med kits/grenades, survive the 5-stage shrinking zone. No respawns; spectate teammates; last team standing wins. Also works on LAN (teams by join order, loot synced).
-- **Maps**: Port District and Riftline Island (town, farm, depot, gas station, radio hill, forests) for Practice, Free-for-all and LAN deathmatch.
+- **Maps**: Port District, Riftline Island (town, farm, depot, gas station, radio hill, forests) and **HopeLite** for Practice, Free-for-all and LAN deathmatch.
+- **HopeLite (1v1)**: a small sunlit town square (30 x 50 m, `game/maps/hope_map.gd`) made for duels. Both halves are identical, turned 180°: a spawn terrace with a canopy and three ramps, a stone fountain in the middle, a little shop with doors and windows on one lane and a covered market arcade on the other, plus crates, a hand cart, planters and low walls. Practice and Free-for-all put you against exactly one bot; Free-for-all on HopeLite is first to 10 kills.
+- **Kill cam** (`game/modes/kill_cam.gd`): when someone eliminates you, the last ~2 seconds are replayed from behind your killer's shoulder (the killing shot in slow motion), then the camera follows your killer live until you respawn. A card shows their name, weapon (and Evo level), health and distance. **SKIP** respawns you straight away. Works against bots and on LAN. Turn it off in Settings.
 - **Free-for-all**: everyone vs everyone with 3–9 bots that also fight each other. First to 20 kills or most kills after 8 minutes wins; live scoreboard, timer, end screen with your placing, auto-restart.
 - **LAN multiplayer** (free-for-all, first to 20 kills, up to 16 players): one phone taps **HOST GAME**, everyone else on the same Wi-Fi or hotspot taps the game in the list (or types the host IP shown at the top of the host's screen) and **JOIN**. The host keeps health, kills and respawns; each phone simulates its own movement and shooting for zero-lag feel.
+
+## Ammo prompts
+Under the crosshair: **LOW AMMO** when a quarter of the magazine is left, a pulsing **RELOAD** (and a glowing reload button) when it is empty, and **NO AMMO • SWITCH WEAPON / PICK UP A GUN** when the gun has no bullets left at all.
 
 ## Grenades
 **NADE** button: 2 frag grenades per life (Practice restocks one every 20 s). Bouncing physics, 2.4 s fuse, 6.5 m blast with line-of-sight damage, fireball, smoke, debris, scorch mark, camera shake. Works over LAN.
@@ -58,7 +63,7 @@ Four guns can evolve (looks only, stats never change):
 
 Levels 1–7: glowing animated skin → Evo tracers and muzzle flash → Evo impacts → particles drifting off the gun → kill effects and banner → spirit animal on kills and inspects → max-level glow and a special Evo inspect (hold INSP).
 Evo guns also get an **armour kit** (`game/evo/evo_kit.gd`): trim and crystals (LV1), armour plates (LV3), crystal mag plates (LV4), the animal head on the muzzle (LV5), ears / horns / wings / hood that flex open (LV6), and crown crystals, a glowing core and tail blades (LV7). At LV7 reloads become **Evo reloads**: same speed, with themed bursts on mag out, mag in and the bolt, and the kit flaring open.
-From LV5 the gun is fully repainted in the theme's livery, and every Evo gun gets a **special sight**: a dressed-up red dot with a themed reticle (wolf head, dragon eye, fangs, wings) or a dressed-up scope with an animated scope view (lightning, flames, venom, frost).
+From LV5 the gun is fully repainted in the theme's livery, and every Evo gun gets a **special sight**: a dressed-up red dot with a themed reticle (wolf head, dragon eye, fangs, wings) or a dressed-up scope with an animated scope view (lightning, flames, venom, frost). Red dots sit on a riser when the gun's own iron sights would get in the way, the lens is wider and almost clear, the reticle is thin with only a faint glow, and Evo particles stop while you aim, so the target stays easy to see through the sight.
 **Molten Lava** is an animated camo for every gun (Loadout tab): black basalt with glowing, flowing cracks and a lava sight. On Evo guns it shows until the LV5 repaint takes over.
 Kills with the gun earn XP (100, +50 headshot); matches earn Evo tokens to buy the next level. The EVO GUNS tab has upgrades, an on/off switch per gun and "Unlock all levels" for testing. Other LAN players see your Evo skin, tracers and impacts.
 

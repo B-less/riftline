@@ -55,6 +55,7 @@ var _bots_idx: int = 1
 var _team_idx: int = 2
 var _lan_mode: String = "dm"
 var _map: String = "port"
+var _duel_note: Label
 var _map_row: Control
 var _lan_map_row: Control
 var _bots_row: Control
@@ -315,8 +316,15 @@ func _build_play_page(root: Control) -> void:
 	v.add_child(_segments(["EASY", "NORMAL", "HARD"], _difficulty, func(i: int) -> void: _difficulty = i))
 	_map_row = VBoxContainer.new()
 	_map_row.add_child(UI.title("MAP", 15))
-	_map_row.add_child(_segments(["PORT DISTRICT", "RIFTLINE ISLAND"], 0, func(i: int) -> void: _map = "port" if i == 0 else "island"))
+	_map_row.add_child(_segments(["PORT DISTRICT", "RIFTLINE ISLAND", "HOPELITE 1V1"], 0, func(i: int) -> void: _set_map(["port", "island", "hope"][i])))
 	v.add_child(_map_row)
+	_duel_note = Label.new()
+	_duel_note.text = "HopeLite: small town square for 1v1 duels. You vs one bot (Free-for-all: first to 10 kills)."
+	_duel_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_duel_note.add_theme_font_size_override("font_size", 15)
+	_duel_note.add_theme_color_override("font_color", UI.ACCENT_2)
+	_duel_note.visible = false
+	v.add_child(_duel_note)
 	_bots_row = VBoxContainer.new()
 	_bots_row.add_child(UI.title("BOTS", 15))
 	_bots_row.add_child(_segments(["2", "4", "6", "8"], _bots_idx, func(i: int) -> void: _bots_idx = i))
@@ -339,17 +347,28 @@ func _select_mode(id: String) -> void:
 	_mode = id
 	for k: String in _mode_cards.keys():
 		(_mode_cards[k] as Button).button_pressed = k == id
-	_bots_row.visible = id != "br"
+	_bots_row.visible = id != "br" and _map != "hope"
 	_map_row.visible = id != "br"
+	if _duel_note != null:
+		_duel_note.visible = id != "br" and _map == "hope"
 	_team_row.visible = id == "br"
+
+
+func _set_map(id: String) -> void:
+	_map = id
+	# HopeLite is a 1v1 map: always exactly one opponent.
+	if _bots_row != null:
+		_bots_row.visible = _mode != "br" and id != "hope"
+	if _duel_note != null:
+		_duel_note.visible = _mode != "br" and id == "hope"
 
 
 func _on_start() -> void:
 	match _mode:
 		"practice":
-			practice_requested.emit(_difficulty, [2, 4, 6, 8][_bots_idx], false, _map)
+			practice_requested.emit(_difficulty, 1 if _map == "hope" else [2, 4, 6, 8][_bots_idx], false, _map)
 		"ffa":
-			practice_requested.emit(_difficulty, [3, 5, 7, 9][_bots_idx], true, _map)
+			practice_requested.emit(_difficulty, 1 if _map == "hope" else [3, 5, 7, 9][_bots_idx], true, _map)
 		"br":
 			br_requested.emit(_difficulty, [1, 2, 4][_team_idx])
 
@@ -639,7 +658,7 @@ func _build_lan_page(root: Control) -> void:
 	))
 	_lan_map_row = VBoxContainer.new()
 	_lan_map_row.add_child(UI.title("MAP", 15))
-	_lan_map_row.add_child(_segments(["PORT DISTRICT", "RIFTLINE ISLAND"], 0, func(i: int) -> void: _map = "port" if i == 0 else "island"))
+	_lan_map_row.add_child(_segments(["PORT DISTRICT", "RIFTLINE ISLAND", "HOPELITE 1V1"], 0, func(i: int) -> void: _set_map(["port", "island", "hope"][i])))
 	v.add_child(_lan_map_row)
 	_lan_team_row = VBoxContainer.new()
 	_lan_team_row.add_child(UI.title("TEAMS", 15))
