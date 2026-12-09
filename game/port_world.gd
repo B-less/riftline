@@ -996,9 +996,11 @@ var _res_up_t: float = 0.0
 func set_fps_cap(cap: int, save: bool = true) -> void:
 	fps_cap = 30 if cap <= 30 else 60
 	Engine.max_fps = fps_cap
-	# One physics step per frame: no catch-up work on a slow phone.
+	# One physics step per frame, never more: when a frame runs late, catching
+	# up with extra physics steps makes the next frame later still (a spiral
+	# that drops weak tablets to single-digit FPS).
 	Engine.physics_ticks_per_second = fps_cap
-	Engine.max_physics_steps_per_frame = 3
+	Engine.max_physics_steps_per_frame = 1
 	_ft_avg = 1.0 / float(fps_cap)
 	if save:
 		_save_perf()
