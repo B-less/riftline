@@ -10,6 +10,7 @@ const MatchScript := preload("res://game/net/match.gd")
 const MenuScript := preload("res://game/ui/main_menu.gd")
 const EvoFxScript := preload("res://game/evo/evo_fx.gd")
 const Evo := preload("res://game/evo/evo.gd")
+const Prof := preload("res://game/util/prof.gd")
 const EvoScopeView := preload("res://game/evo/evo_scope_view.gd")
 
 var player: PlayerController
@@ -220,10 +221,19 @@ func _setup_menu() -> void:
 	game.local_outfit = menu.outfit
 	game.local_gun = menu.primary
 	weapons.set_camo(menu.camo)
-	weapons.set_primary(menu.primary)
+	weapons.set_outfit(menu.outfit)
+	weapons.set_guns(menu.guns)
 	menu.primary_changed.connect(func(g: String) -> void:
-		weapons.set_primary(g)
 		game.local_gun = g
+	)
+	menu.guns_changed.connect(func(list: Array) -> void:
+		weapons.set_guns(list)
+	)
+	# Your character (and other players' view of you) holds what you hold:
+	# the gun you switched to, the pistol, or the knife.
+	weapons.weapon_changed.connect(func(_n: String) -> void:
+		if not weapons.weapons.is_empty():
+			game.local_gun_changed(String(weapons.current()["def"]["id"]))
 	)
 	menu.evo_changed.connect(func() -> void:
 		weapons.refresh_evo()
@@ -231,6 +241,7 @@ func _setup_menu() -> void:
 	)
 	menu.loadout_changed.connect(func(o: String, c: String) -> void:
 		game.set_outfit(o)
+		weapons.set_outfit(o)
 		weapons.set_camo(c)
 	)
 	menu.practice_requested.connect(func(d: int, n: int, ffa: bool, map: String) -> void:
@@ -1008,6 +1019,11 @@ class PlayerController extends CharacterBody3D:
 				_apply_look_rotation()
 
 	func _physics_process(delta: float) -> void:
+		var _pt := Time.get_ticks_usec()
+		_physics_body(delta)
+		Prof.add("player", Time.get_ticks_usec() - _pt)
+
+	func _physics_body(delta: float) -> void:
 		state_machine.update(delta)
 		_slide_cooldown_timer = maxf(0.0, _slide_cooldown_timer - delta)
 		_jump_buffer_timer = maxf(0.0, _jump_buffer_timer - delta)
@@ -1731,6 +1747,7 @@ class TouchHUD extends CanvasLayer:
 	var _crosshair_spread: float = 10.0
 	var _debug_label: Label
 	var _measure_on := false
+	var _weapon_bar: HBoxContainer
 	var _settings_panel: PanelContainer
 	var _edit_toolbar: PanelContainer
 	var _size_slider: HSlider
@@ -1925,6 +1942,18 @@ class TouchHUD extends CanvasLayer:
 		_health_bar.add_theme_stylebox_override("fill", fill)
 		_health_bar.add_theme_stylebox_override("background", bg)
 		add_child(_health_bar)
+		# Weapon table: every weapon you carry, tap one to switch to it.
+		_weapon_bar = HBoxContainer.new()
+		_weapon_bar.name = "WeaponTable"
+		_weapon_bar.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+		_weapon_bar.offset_left = -300.0
+		_weapon_bar.offset_right = 300.0
+		_weapon_bar.offset_top = -92.0
+		_weapon_bar.offset_bottom = -44.0
+		_weapon_bar.alignment = BoxContainer.ALIGNMENT_CENTER
+		_weapon_bar.add_theme_constant_override("separation", 6)
+		_weapon_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		add_child(_weapon_bar)
 		_hp_label = Label.new()
 		_hp_label.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
 		_hp_label.offset_left = -215.0
@@ -1962,8 +1991,13 @@ class TouchHUD extends CanvasLayer:
 			swap_requested.connect(weapons.request_swap)
 			weapons.hit_confirmed.connect(_on_hit_confirmed)
 			weapons.ammo_changed.connect(_refresh_ammo)
-			weapons.weapon_changed.connect(func(_n: String) -> void: _refresh_ammo())
+			weapons.weapon_changed.connect(func(_n: String) -> void:
+				_refresh_ammo()
+				_refresh_weapon_bar()
+			)
+			weapons.slots_changed.connect(_refresh_weapon_bar)
 			_refresh_ammo()
+			_refresh_weapon_bar()
 
 	func _build_match_hud() -> void:
 		_vignette = TextureRect.new()
@@ -2218,6 +2252,30 @@ class TouchHUD extends CanvasLayer:
 					l.add_theme_color_override("font_color", Color(1.0, 0.85, 0.4))
 				_score_grid.add_child(l)
 
+	func _refresh_weapon_bar() -> void:
+		if weapons == null or _weapon_bar == null or weapons.weapons.is_empty():
+			return
+		for c in _weapon_bar.get_children():
+			c.queue_free()
+		for s: Dictionary in weapons.slots():
+			var idx: int = s["idx"]
+			var b := Button.new()
+			b.text = String(s["short"])
+			b.custom_minimum_size = Vector2(104, 46)
+			b.focus_mode = Control.FOCUS_NONE
+			b.add_theme_font_size_override("font_size", 16)
+			var on: bool = idx == weapons.cur
+			var sb := StyleBoxFlat.new()
+			sb.bg_color = Color(0.95, 0.62, 0.2, 0.85) if on else Color(0.05, 0.06, 0.08, 0.55)
+			sb.border_color = Color(1, 1, 1, 0.5 if on else 0.15)
+			sb.set_border_width_all(2)
+			sb.set_corner_radius_all(6)
+			for st in ["normal", "hover", "pressed", "focus"]:
+				b.add_theme_stylebox_override(st, sb)
+			b.add_theme_color_override("font_color", Color(0.05, 0.05, 0.05) if on else Color(0.92, 0.94, 0.97))
+			b.pressed.connect(func() -> void: weapons.select_weapon(idx))
+			_weapon_bar.add_child(b)
+
 	func _refresh_ammo() -> void:
 		if weapons == null:
 			return
@@ -2393,6 +2451,15 @@ class TouchHUD extends CanvasLayer:
 				bake_check.button_pressed = bool(bake_node.get("enabled"))
 				bake_check.toggled.connect(func(on: bool) -> void: bake_node.call("set_enabled", on))
 				vbox.add_child(bake_check)
+
+			var perf_btn := Button.new()
+			perf_btn.text = "Run performance test (30 s, stay in the match)"
+			perf_btn.custom_minimum_size = Vector2(0, 48)
+			perf_btn.pressed.connect(func() -> void:
+				_settings_panel.visible = false
+				preload("res://game/util/perf_test.gd").run(get_parent())
+			)
+			vbox.add_child(perf_btn)
 
 		var hbox := HBoxContainer.new()
 		hbox.add_theme_constant_override("separation", 10)
@@ -2653,6 +2720,11 @@ class TouchHUD extends CanvasLayer:
 				_inspect_press_time = -1.0
 
 	func _process(delta: float) -> void:
+		var _pt := Time.get_ticks_usec()
+		_hud_process(delta)
+		Prof.add("hud", Time.get_ticks_usec() - _pt)
+
+	func _hud_process(delta: float) -> void:
 		if player == null:
 			return
 		_hit_t += delta
@@ -2759,4 +2831,5 @@ class TouchHUD extends CanvasLayer:
 			var cpu_ms := RenderingServer.viewport_get_measured_render_time_cpu(vp_rid) + RenderingServer.get_frame_setup_time_cpu()
 			var gpu_ms := RenderingServer.viewport_get_measured_render_time_gpu(vp_rid)
 			var draws := int(Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME))
-			_debug_label.text = "%d FPS  •  %d%%  •  game %.0fms  •  cpu %.0fms  •  gpu %.0fms  •  %d draws" % [fps, world.resolution_percent() if world != null else 100, logic_ms, cpu_ms, gpu_ms, draws]
+			var phys_engine := Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS) * 1000.0
+			_debug_label.text = "%d FPS  •  %d%%  •  game %.0fms  •  phys %.0f  •  cpu %.0fms  •  %d draws\n%s" % [fps, world.resolution_percent() if world != null else 100, logic_ms, phys_engine, cpu_ms, draws, Prof.report()]

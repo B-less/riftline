@@ -79,6 +79,27 @@ const CAMOS := {
 var camo: String = "Factory"
 
 
+## First-person sleeves wear the selected character's uniform (same colours and
+## camo pattern as the soldier), and the gloves match the character's gloves.
+func apply_outfit(outfit_name: String) -> void:
+	var outfits: Dictionary = preload("res://game/actors/soldier.gd").OUTFITS
+	if not outfits.has(outfit_name):
+		return
+	var o: Array = outfits[outfit_name]
+	var sleeve: ShaderMaterial = m["sleeve"]
+	PortWorld.set_param_all(sleeve, "base_color", o[0])
+	PortWorld.set_param_all(sleeve, "base_color_b", (o[0] as Color).darkened(0.12))
+	PortWorld.set_param_all(sleeve, "camo_amount", 0.75)
+	PortWorld.set_param_all(sleeve, "camo_a", o[1])
+	PortWorld.set_param_all(sleeve, "camo_b", o[2])
+	PortWorld.set_param_all(sleeve, "camo_scale", float(o[5]) * 9.0)
+	PortWorld.set_param_all(sleeve, "camo_digital", 0.0)
+	var glove: ShaderMaterial = m["glove"]
+	var gear: Color = (o[3] as Color).lerp(Color(0.1, 0.1, 0.09), 0.5)
+	PortWorld.set_param_all(glove, "base_color", gear)
+	PortWorld.set_param_all(glove, "base_color_b", gear.darkened(0.15))
+
+
 func apply_camo(camo_name: String) -> void:
 	if not CAMOS.has(camo_name):
 		camo_name = "Factory"

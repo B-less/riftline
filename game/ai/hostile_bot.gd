@@ -1,4 +1,5 @@
 extends CharacterBody3D
+const Prof := preload("res://game/util/prof.gd")
 ## Hostile training bot for Practice mode.
 ## Patrols the port on the navmesh, spots the player with line-of-sight checks,
 ## reacts after a short delay, then strafes and fires in bursts. Accuracy falls off
@@ -401,6 +402,12 @@ func _nav_done() -> bool:
 
 
 func _physics_process(delta: float) -> void:
+	var _pt := Time.get_ticks_usec()
+	_physics_process_body(delta)
+	Prof.add("bots", Time.get_ticks_usec() - _pt)
+
+
+func _physics_process_body(delta: float) -> void:
 	if not is_on_floor():
 		velocity.y -= 22.0 * delta
 	else:

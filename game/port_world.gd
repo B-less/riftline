@@ -1,5 +1,6 @@
 class_name PortWorld
 extends Node3D
+const Prof := preload("res://game/util/prof.gd")
 ## Phase 2: the realistic port environment.
 ## Builds lighting, sky, materials, the playable map (same collision layout as the
 ## Phase 1 greybox), props, backdrop, sea and graphics presets, all from code.
@@ -80,6 +81,12 @@ func _ready() -> void:
 
 
 func _process(delta: float) -> void:
+	var _pt := Time.get_ticks_usec()
+	_process_body(delta)
+	Prof.add("world", Time.get_ticks_usec() - _pt)
+
+
+func _process_body(delta: float) -> void:
 	_update_quality_guard(delta)
 	_update_dynamic_res(delta)
 	if dust != null and player != null:

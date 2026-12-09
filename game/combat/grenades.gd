@@ -1,4 +1,5 @@
 extends Node3D
+const Prof := preload("res://game/util/prof.gd")
 ## Frag grenades: bouncing physics projectiles with a fuse. Visual-only copies are
 ## spawned for grenades thrown by other LAN players; the owner decides the
 ## detonation point and broadcasts it (see match.gd).
@@ -103,6 +104,12 @@ func remote_explode(id: int, pos: Vector3) -> void:
 
 
 func _physics_process(delta: float) -> void:
+	var _pt := Time.get_ticks_usec()
+	_physics_process_body(delta)
+	Prof.add("grenades", Time.get_ticks_usec() - _pt)
+
+
+func _physics_process_body(delta: float) -> void:
 	for id: int in _grenades.keys():
 		var g: Dictionary = _grenades[id]
 		var t: float = float(g["t"]) + delta

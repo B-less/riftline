@@ -1,4 +1,5 @@
 extends Node
+const Prof := preload("res://game/util/prof.gd")
 ## Procedural sound effects. Every sound is synthesised at startup from noise,
 ## sine sweeps and envelopes, so the game ships without audio files.
 ## Drop an .ogg with the same name into res://assets/audio/ to override one.
@@ -94,6 +95,12 @@ func play_at(sound: String, pos: Vector3, volume_db: float = 0.0, pitch_var: flo
 # ------------------------------------------------------------------------------
 
 func _physics_process(delta: float) -> void:
+	var _pt := Time.get_ticks_usec()
+	_physics_process_body(delta)
+	Prof.add("sfx", Time.get_ticks_usec() - _pt)
+
+
+func _physics_process_body(delta: float) -> void:
 	if player == null or not player.is_on_floor():
 		_step_accum = 0.0
 		return

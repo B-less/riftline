@@ -1,4 +1,5 @@
 extends Node3D
+const Prof := preload("res://game/util/prof.gd")
 ## First-person weapon system. Lives under the player camera.
 ##
 ## Animation is layered every frame:
@@ -19,10 +20,15 @@ const LAVA := preload("res://game/evo/lava_skin.gdshader")
 
 ## Primary, secondary, melee.
 var loadout: Array[String] = ["ar", "pistol", "knife"]
+## Guns picked in the Loadout screen (1-3). They come first in `loadout`,
+## followed by the pistol and the knife.
+var guns: Array[String] = ["ar"]
+const MAX_GUNS := 3
 
 signal hit_confirmed(killed: bool, headshot: bool)
 signal ammo_changed
 signal weapon_changed(weapon_name: String)
+signal slots_changed   # the set of carried weapons changed (weapon table in the HUD)
 signal grenade_thrown(from: Vector3, velocity: Vector3)
 signal grenades_changed(count: int)
 ## For LAN play: every shot (start, end, weapon index).
@@ -273,6 +279,55 @@ func _build_weapons() -> void:
 	weapons.clear()
 	for id in loadout:
 		weapons.append(_make_weapon(id))
+	slots_changed.emit()
+
+
+## Index of the pistol / knife slot (they follow the guns).
+func pistol_slot() -> int:
+	return loadout.find("pistol")
+
+
+## Weapons for the HUD weapon table: [{"idx", "name", "short"}], empty slots skipped.
+func slots() -> Array:
+	var out: Array = []
+	for i in weapons.size():
+		var w: Dictionary = weapons[i]
+		if bool(w.get("empty", false)):
+			continue
+		out.append({"idx": i, "name": String(w["def"]["name"]), "short": String(w["def"]["name"]).split(" ")[0]})
+	return out
+
+
+## Carry several guns (Loadout: pick up to three). The first is the main gun.
+func set_guns(list: Array) -> void:
+	var clean: Array[String] = []
+	for g in list:
+		var id := String(g)
+		if Catalog.GUNS.has(id) and id != "pistol" and not clean.has(id) and clean.size() < MAX_GUNS:
+			clean.append(id)
+	if clean.is_empty():
+		clean.append("ar")
+	guns = clean
+	var want: Array[String] = []
+	want.append_array(clean)
+	want.append_array(["pistol", "knife"])
+	if want == loadout:
+		return
+	var keep := String(loadout[cur]) if cur < loadout.size() else ""
+	loadout = want
+	if pivot == null:
+		return
+	_cancel_action()
+	_build_weapons()
+	set_camo(camo)
+	var idx := loadout.find(keep)
+	_select(idx if idx >= 0 else 0, true)
+
+
+## First-person sleeves and gloves match the selected character.
+func set_outfit(outfit_name: String) -> void:
+	if models != null:
+		models.call("apply_outfit", outfit_name)
 
 
 # ==============================================================================
@@ -413,19 +468,18 @@ func _update_evo(delta: float) -> void:
 		var speed: float = Vector2(player.velocity.x, player.velocity.z).length()
 		var moving := speed > 0.8
 		var puff := fmod(_time, 1.6) < (0.35 if quality > 0 else 0.15)
-		trail.emitting = (moving or puff) and not showcase_hidden
+		trail.emitting = (moving or puff) and not showcase_hidden and not is_melee()
 
 
 ## Swap the primary weapon (from the Loadout screen).
 func set_primary(id: String) -> void:
-	if not Catalog.GUNS.has(id) or loadout[0] == id:
+	if not Catalog.GUNS.has(id) or (not guns.is_empty() and guns[0] == id):
 		return
-	loadout[0] = id
-	if pivot == null:
-		return
-	_cancel_action()
-	_build_weapons()
-	_select(0, true)
+	var list: Array = [id]
+	for g in guns:
+		if g != id:
+			list.append(g)
+	set_guns(list)
 
 
 ## Battle Royale start: pistol and knife only, little ammo, no grenades.
@@ -443,10 +497,13 @@ func set_br_loadout() -> void:
 
 ## Back to the normal loadout after Battle Royale.
 func reset_loadout(primary: String) -> void:
-	if loadout[0] == primary and loadout[1] == "pistol":
+	var want: Array[String] = []
+	want.append_array(guns if not guns.is_empty() else [primary])
+	want.append_array(["pistol", "knife"])
+	if loadout == want:
 		return
 	_cancel_action()
-	loadout = [primary, "pistol", "knife"]
+	loadout = want
 	_build_weapons()
 	set_camo(camo)
 	refill()
@@ -455,16 +512,19 @@ func reset_loadout(primary: String) -> void:
 
 ## Swap the primary for a gun picked up off the floor. Returns the old one.
 func pick_up(id: String, ammo: int, reserve: int) -> Dictionary:
-	var old := {"id": loadout[0], "ammo": int(weapons[0]["ammo"]), "reserve": int(weapons[0]["reserve"])}
-	var was_empty := bool(weapons[0].get("empty", false))
+	# Replace the gun in your hands if it is one of your guns, else the first gun slot.
+	var slot := cur if cur < pistol_slot() else 0
+	var old := {"id": loadout[slot], "ammo": int(weapons[slot]["ammo"]), "reserve": int(weapons[slot]["reserve"])}
+	var was_empty := bool(weapons[slot].get("empty", false))
 	_cancel_action()
-	loadout[0] = id
-	(weapons[0]["model"]["root"] as Node3D).queue_free()
-	weapons[0] = _make_weapon(id)
-	weapons[0]["ammo"] = ammo
-	weapons[0]["reserve"] = reserve
+	loadout[slot] = id
+	(weapons[slot]["model"]["root"] as Node3D).queue_free()
+	weapons[slot] = _make_weapon(id)
+	weapons[slot]["ammo"] = ammo
+	weapons[slot]["reserve"] = reserve
 	set_camo(camo)
-	_select(0, false)
+	_select(slot, false)
+	slots_changed.emit()
 	if was_empty:
 		old["id"] = ""
 	return old
@@ -857,6 +917,12 @@ func _on_mantle() -> void:
 # ==============================================================================
 
 func _process(delta: float) -> void:
+	var _pt := Time.get_ticks_usec()
+	_process_body(delta)
+	Prof.add("weapons", Time.get_ticks_usec() - _pt)
+
+
+func _process_body(delta: float) -> void:
 	if player == null or weapons.is_empty():
 		return
 	if not alive:

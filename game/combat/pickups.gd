@@ -1,4 +1,5 @@
 extends Node3D
+const Prof := preload("res://game/util/prof.gd")
 ## Weapons and ammo lying on the floor.
 ## - Floor guns at fixed spots around the port (respawn 30 s after being taken)
 ## - Guns dropped by killed bots and by you when you die (vanish after 35 s)
@@ -219,6 +220,12 @@ func clear_drops() -> void:
 # ------------------------------------------------------------------------------
 
 func _process(delta: float) -> void:
+	var _pt := Time.get_ticks_usec()
+	_process_body(delta)
+	Prof.add("pickups", Time.get_ticks_usec() - _pt)
+
+
+func _process_body(delta: float) -> void:
 	var t := Time.get_ticks_msec() * 0.001
 	for it in items.duplicate():
 		var n := it["node"] as Node3D

@@ -1,4 +1,5 @@
 extends Node
+const Prof := preload("res://game/util/prof.gd")
 ## Runs a game session.
 ##   PRACTICE - solo against hostile bots (health, deaths, respawns handled locally)
 ##   HOST     - LAN free-for-all server (this phone also plays)
@@ -788,6 +789,12 @@ func _add_feed(killer: String, victim: String, weapon: String, head: bool) -> vo
 
 
 func _process(delta: float) -> void:
+	var _pt := Time.get_ticks_usec()
+	_process_body(delta)
+	Prof.add("match", Time.get_ticks_usec() - _pt)
+
+
+func _process_body(delta: float) -> void:
 	_update_emote(delta)
 	_update_lobby(delta)
 	if in_lobby and mode == Mode.CLIENT:

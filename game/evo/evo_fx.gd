@@ -1,4 +1,5 @@
 extends Node3D
+const Prof := preload("res://game/util/prof.gd")
 ## Evo gun effects: themed tracers and impacts, kill bursts, spirit animals made
 ## of light, the drifting trail particles on the gun, the glowing skin material,
 ## and the Evo banner ("THUNDER WOLF  -  EVO KILL").
@@ -457,6 +458,12 @@ func _build_banner() -> void:
 
 
 func _process(delta: float) -> void:
+	var _pt := Time.get_ticks_usec()
+	_process_body(delta)
+	Prof.add("evofx", Time.get_ticks_usec() - _pt)
+
+
+func _process_body(delta: float) -> void:
 	for d: Dictionary in _tracers:
 		var t: float = d["t"]
 		if t > 1.0:

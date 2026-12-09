@@ -1,4 +1,5 @@
 extends Node3D
+const Prof := preload("res://game/util/prof.gd")
 ## World effects: bullet-hole decals, impact particles per surface, ejected shell
 ## casings, tracers, dropped magazines and floating damage numbers. Everything is
 ## pooled so firing never allocates new nodes.
@@ -596,6 +597,12 @@ func damage_number(pos: Vector3, amount: int, headshot: bool) -> void:
 
 
 func _process(delta: float) -> void:
+	var _pt := Time.get_ticks_usec()
+	_process_body(delta)
+	Prof.add("fx", Time.get_ticks_usec() - _pt)
+
+
+func _process_body(delta: float) -> void:
 	_boom_t += delta
 	_boom_light.visible = _boom_t < 0.3 and (quality > 0 or warming)
 	if _boom_light.visible:

@@ -11,6 +11,7 @@ signal join_requested(ip: String)
 signal loadout_changed(outfit: String, camo: String)
 signal primary_changed(gun: String)
 signal evo_changed
+signal guns_changed(list: Array)
 
 const Soldier := preload("res://game/actors/soldier.gd")
 const Models := preload("res://game/weapons/weapon_models.gd")
@@ -33,6 +34,9 @@ var world: Node
 var outfit: String = "Woodland"
 var camo: String = "Factory"
 var primary: String = "ar"
+## Guns you carry (1-3). The first one is the main gun (shown in the menu).
+var guns: Array[String] = ["ar"]
+const MAX_GUNS := 3
 var xp: int = 0
 
 var _name_edit: LineEdit
@@ -352,26 +356,22 @@ func _on_start() -> void:
 
 func _build_loadout_page(root: Control) -> void:
 	var v := _page(root, "loadout")
-	v.add_child(UI.title("PRIMARY WEAPON", 16))
+	v.add_child(UI.title("WEAPONS  (pick up to 3, switch in game from the weapon table)", 16))
 	var pg := GridContainer.new()
 	pg.columns = 2
 	pg.add_theme_constant_override("h_separation", 8)
 	pg.add_theme_constant_override("v_separation", 8)
 	v.add_child(pg)
-	var group := ButtonGroup.new()
 	for gid: String in Catalog.PRIMARIES:
-		var gdef: Dictionary = Catalog.GUNS[gid]
 		var b := Button.new()
 		b.toggle_mode = true
-		b.button_group = group
-		b.button_pressed = gid == primary
-		b.text = "%s\n%s" % [String(gdef["name"]), String(gdef["class"]).to_upper()]
 		b.custom_minimum_size = Vector2(0, 62)
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		b.add_theme_font_size_override("font_size", 17)
-		b.pressed.connect(func() -> void: _set_primary(gid))
+		b.pressed.connect(func() -> void: _toggle_gun(gid))
 		pg.add_child(b)
 		_primary_btns[gid] = b
+	_refresh_gun_buttons()
 	v.add_child(UI.title("OUTFIT", 16))
 	var og := GridContainer.new()
 	og.columns = 4
@@ -416,13 +416,51 @@ func _touch_scrollable(n: Node) -> void:
 		_touch_scrollable(ch)
 
 
+## Tap a gun: add it to what you carry (up to 3) or take it away (at least 1).
+func _toggle_gun(gid: String) -> void:
+	if guns.has(gid):
+		if guns.size() > 1:
+			guns.erase(gid)
+	elif guns.size() < MAX_GUNS:
+		guns.append(gid)
+	else:
+		_flash_status("You can carry 3 guns. Tap one to drop it first.")
+	_guns_updated()
+
+
+## Make a gun the main one (first slot), adding it if needed.
 func _set_primary(gid: String) -> void:
-	primary = gid
-	if _primary_btns.has(gid):
-		(_primary_btns[gid] as Button).button_pressed = true
+	guns.erase(gid)
+	guns.insert(0, gid)
+	while guns.size() > MAX_GUNS:
+		guns.pop_back()
+	_guns_updated()
+
+
+func _guns_updated() -> void:
+	var old_primary := primary
+	primary = guns[0]
+	_refresh_gun_buttons()
 	_save_profile()
 	_rebuild_preview()
-	primary_changed.emit(primary)
+	guns_changed.emit(guns.duplicate())
+	if primary != old_primary:
+		primary_changed.emit(primary)
+
+
+func _refresh_gun_buttons() -> void:
+	for gid: String in _primary_btns.keys():
+		var b: Button = _primary_btns[gid]
+		var gdef: Dictionary = Catalog.GUNS[gid]
+		var slot := guns.find(gid)
+		b.set_pressed_no_signal(slot >= 0)
+		var tag := "" if slot < 0 else ("  [MAIN]" if slot == 0 else "  [%d]" % (slot + 1))
+		b.text = "%s%s\n%s" % [String(gdef["name"]), tag, String(gdef["class"]).to_upper()]
+
+
+func _flash_status(text: String) -> void:
+	if _status != null:
+		_status.text = text
 
 
 # ------------------------------------------------------------------------------
@@ -755,10 +793,19 @@ func _load_profile() -> void:
 		outfit = String(cfg.get_value("profile", "outfit", "Woodland"))
 		camo = String(cfg.get_value("profile", "camo", "Factory"))
 		primary = String(cfg.get_value("profile", "primary", "ar"))
+		guns.clear()
+		for g in cfg.get_value("profile", "guns", [primary]):
+			if Catalog.GUNS.has(String(g)) and not guns.has(String(g)) and guns.size() < MAX_GUNS:
+				guns.append(String(g))
 		xp = int(cfg.get_value("profile", "xp", 0))
 		_saved_name = String(cfg.get_value("profile", "name", ""))
 	if not Catalog.GUNS.has(primary):
 		primary = "ar"
+	if guns.is_empty() or guns[0] != primary:
+		guns.erase(primary)
+		guns.insert(0, primary)
+		while guns.size() > MAX_GUNS:
+			guns.pop_back()
 
 
 func _save_profile() -> void:
@@ -767,6 +814,7 @@ func _save_profile() -> void:
 	cfg.set_value("profile", "outfit", outfit)
 	cfg.set_value("profile", "camo", camo)
 	cfg.set_value("profile", "primary", primary)
+	cfg.set_value("profile", "guns", guns)
 	cfg.set_value("profile", "xp", xp)
 	cfg.save(PROFILE)
 

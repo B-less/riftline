@@ -1,4 +1,5 @@
 extends CanvasLayer
+const Prof := preload("res://game/util/prof.gd")
 ## Extra combat HUD on top of the touch controls:
 ## - PICK UP button for floor weapons
 ## - Mini radar: enemies show as red dots while they are shooting, loot as yellow
@@ -187,6 +188,12 @@ func _refresh_lobby() -> void:
 
 
 func _process(_delta: float) -> void:
+	var _pt := Time.get_ticks_usec()
+	_process_body(_delta)
+	Prof.add("combathud", Time.get_ticks_usec() - _pt)
+
+
+func _process_body(_delta: float) -> void:
 	var menu_open := (touch_hud.get("_settings_panel") as Control).visible
 	var lob: bool = touch_hud.visible and bool(game.get("in_lobby")) and not menu_open
 	if lob != _lobby.visible:

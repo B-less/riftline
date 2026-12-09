@@ -1,4 +1,5 @@
 extends Node3D
+const Prof := preload("res://game/util/prof.gd")
 ## Animated soldier built on the CC0 Quaternius "Universal Animation Library"
 ## mannequin (65-bone humanoid, 45 animations). Used for bots and LAN players.
 ##
@@ -252,6 +253,9 @@ func _build_gun() -> void:
 	gun_root = Node3D.new()
 	gun_root.name = "Gun"
 	add_child(gun_root)
+	if gun_id == "knife":
+		_build_knife()
+		return
 	var model_name: String = (Catalog.GUNS.get(gun_id, Catalog.GUNS["ar"]) as Dictionary)["model"]
 	_gun_glb = load("res://assets/guns/%s.glb" % model_name).instantiate()
 	gun_root.add_child(_gun_glb)
@@ -296,11 +300,57 @@ func _build_gun() -> void:
 	_ik_l = _make_ik("upperarm_l", "hand_l", guard, Vector3(0.45, 0.3, 0.9))
 
 
+## Knife in the right hand: handle in the fist, blade forward, arms relaxed
+## (no rifle IK). `gun_root` and `muzzle` still exist so other code keeps working.
+var _knife_node: Node3D
+const KNIFE_GRIP_POS := Vector3(0.0, 0.075, 0.035)
+const KNIFE_GRIP_ROT := Vector3(180.0, 0.0, 90.0)
+
+
+func _build_knife() -> void:
+	gun_mesh = null
+	_butt = Vector3.ZERO
+	_ik_r = null
+	_ik_l = null
+	muzzle = Marker3D.new()
+	gun_root.add_child(muzzle)
+	var hand := _attach("hand_r")
+	hand.name = "KnifeHand"
+	_knife_node = Node3D.new()
+	_knife_node.name = "Knife"
+	_knife_node.position = KNIFE_GRIP_POS
+	_knife_node.rotation_degrees = KNIFE_GRIP_ROT
+	hand.add_child(_knife_node)
+	var handle_m := _gear_mat(Color(0.08, 0.08, 0.08), 0.0, 0.85)
+	var steel := _gear_mat(Color(0.75, 0.77, 0.8), 1.0, 0.25)
+	# Handle runs along local Z through the fist, the blade sticks out along -Z.
+	var handle := BoxMesh.new()
+	handle.size = Vector3(0.026, 0.032, 0.115)
+	_mesh(_knife_node, handle, Vector3(0, 0, 0.0), Vector3.ZERO, handle_m)
+	var guard := BoxMesh.new()
+	guard.size = Vector3(0.05, 0.012, 0.012)
+	_mesh(_knife_node, guard, Vector3(0, 0, -0.062), Vector3.ZERO, steel)
+	var blade := PrismMesh.new()
+	blade.size = Vector3(0.034, 0.17, 0.006)
+	_mesh(_knife_node, blade, Vector3(0, 0, -0.152), Vector3(-90, 0, 0), steel)
+	for mi in _knife_node.find_children("*", "MeshInstance3D", true, false):
+		(mi as MeshInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+
+
+func is_knife() -> bool:
+	return gun_id == "knife"
+
+
 ## Swap the gun in the soldier's hands (picked up a different weapon).
 func set_gun(id: String) -> void:
+	if id == "":
+		id = "pistol"
 	if id == gun_id or gun_root == null:
 		return
 	gun_id = id
+	if _knife_node != null and is_instance_valid(_knife_node):
+		_knife_node.get_parent().queue_free()
+		_knife_node = null
 	var was_visible := gun_root.visible
 	for ik in [_ik_r, _ik_l]:
 		if ik != null:
@@ -328,7 +378,12 @@ func _make_ik(root_bone: String, tip_bone: String, target: Node3D, magnet: Vecto
 
 ## Rifle shouldered: butt in the right shoulder pocket, barrel along the aim line.
 func _process(delta: float) -> void:
+	var _pt := Time.get_ticks_usec()
 	_tick_anim(delta)
+	Prof.add("anim", Time.get_ticks_usec() - _pt)
+	if _knife_node != null:
+		_knife_node.visible = gun_root != null and gun_root.visible
+		return
 	if gun_root == null or ragdolled or not gun_root.visible:
 		return
 	var sk := skeleton.global_transform
@@ -456,7 +511,8 @@ func set_motion(speed: float, crouch: float, air: float, aim: float = 1.0) -> vo
 	tree.set("parameters/crouch_loco/blend_position", minf(speed, 3.0))
 	tree.set("parameters/crouch/blend_amount", crouch)
 	tree.set("parameters/air/blend_amount", air)
-	tree.set("parameters/aim/blend_amount", aim)
+	# Knife: arms stay relaxed in the run cycle instead of the rifle aim pose.
+	tree.set("parameters/aim/blend_amount", 0.0 if gun_id == "knife" else aim)
 
 
 func fire() -> void:

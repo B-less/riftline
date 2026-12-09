@@ -1,4 +1,5 @@
 extends Node
+const Prof := preload("res://game/util/prof.gd")
 ## Battle Royale rules: shrinking zone, teams (solo / duo / squad), no respawns,
 ## eliminations, placement and spectating. Runs vs bots (offline) or on LAN
 ## (host is the authority for damage and the result; the zone is computed from a
@@ -162,6 +163,12 @@ func safe_point(rng: RandomNumberGenerator) -> Vector3:
 
 
 func _process(delta: float) -> void:
+	var _pt := Time.get_ticks_usec()
+	_process_body(delta)
+	Prof.add("br", Time.get_ticks_usec() - _pt)
+
+
+func _process_body(delta: float) -> void:
 	if _spec_cam != null:
 		_update_spectate()
 	if not started or over:
