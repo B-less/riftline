@@ -128,6 +128,14 @@ func setup() -> void:
 	multiplayer.connected_to_server.connect(_on_connected)
 	multiplayer.connection_failed.connect(_on_connection_failed)
 	multiplayer.server_disconnected.connect(_on_server_disconnected)
+	# Version check before anyone joins: two different builds have different
+	# network calls and would flood each other with RPC errors.
+	var sm := multiplayer as SceneMultiplayer
+	if sm != null:
+		sm.auth_callback = _on_auth
+		sm.auth_timeout = 6.0
+		sm.peer_authenticating.connect(_on_peer_authenticating)
+		sm.peer_authentication_failed.connect(_on_auth_failed)
 	weapons.grenade_thrown.connect(_on_local_grenade)
 	weapons.fired.connect(_on_local_fired)
 	grenades.exploded.connect(_on_grenade_exploded)
@@ -614,6 +622,7 @@ func host_game(p_map: String = "port") -> String:
 
 func join_game(ip: String) -> String:
 	leave(false)
+	_authed = false
 	var peer := ENetMultiplayerPeer.new()
 	var err := peer.create_client(ip.strip_edges(), PORT)
 	if err != OK:
@@ -1128,6 +1137,58 @@ func _net_gun(id: String) -> void:
 		av.call("set_gun", id)
 
 
+## Identifies this build's network protocol: every RPC's name and argument
+## count. Any change to them changes the id, so old and new builds can't mix.
+static var _proto := ""
+
+func net_protocol() -> String:
+	if _proto != "":
+		return _proto
+	var s: Script = get_script()
+	var cfg: Dictionary = s.get_rpc_config()
+	var parts: Array[String] = []
+	for m: Dictionary in s.get_script_method_list():
+		if cfg.has(StringName(m["name"])):
+			parts.append("%s/%d" % [m["name"], (m["args"] as Array).size()])
+	parts.sort()
+	_proto = "%s-%08x" % [String(ProjectSettings.get_setting("application/config/version", "?")), hash(",".join(parts))]
+	return _proto
+
+
+func _on_peer_authenticating(id: int) -> void:
+	(multiplayer as SceneMultiplayer).send_auth(id, net_protocol().to_utf8_buffer())
+
+
+func _on_auth(id: int, data: PackedByteArray) -> void:
+	var sm := multiplayer as SceneMultiplayer
+	var theirs := data.get_string_from_utf8()
+	if theirs == net_protocol():
+		sm.complete_auth(id)
+		_authed = true
+		return
+	_auth_mismatch = theirs
+	# Not from inside the network callback (closing the peer there crashes).
+	sm.disconnect_peer.call_deferred(id)
+
+
+var _auth_mismatch := ""
+var _authed := false
+
+func _on_auth_failed(id: int) -> void:
+	_auth_failed_later.call_deferred(id)
+
+
+func _auth_failed_later(_id: int) -> void:
+	var msg := "A player with a different RIFTLINE version tried to join. Everyone needs the same APK." if mode == Mode.HOST \
+		else "The host has a different RIFTLINE version (yours: %s, host: %s). Install the same APK on both devices." % [net_protocol(), _auth_mismatch if _auth_mismatch != "" else "a different build"]
+	_auth_mismatch = ""
+	if mode == Mode.HOST:
+		hud_event.emit("status", {"text": msg})
+	else:
+		leave(true)
+		hud_event.emit("error", {"text": msg})
+
+
 func _on_connected() -> void:
 	hud_event.emit("status", {"text": "Connected"})
 	_net_hello.rpc_id(1, local_name, local_outfit, local_gun, Evo.levels())
@@ -1139,6 +1200,8 @@ func _on_connection_failed() -> void:
 
 
 func _on_server_disconnected() -> void:
+	if not _authed:
+		return   # rejected during the version check: that message says why
 	leave(true)
 	hud_event.emit("error", {"text": "The host ended the game."})
 

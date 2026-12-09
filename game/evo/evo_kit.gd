@@ -196,7 +196,7 @@ static func set_ads(kit: Node3D, ads: bool) -> void:
 	for f: Dictionary in kit.get_meta("flex", []):
 		var holder := (f["node"] as Node3D).get_parent() as Node3D
 		holder.visible = not ads
-	var lbl: Label3D = kit.get_meta("counter", null)
+	var lbl: Label3D = kit.get_meta("counter") if kit.has_meta("counter") else null
 	if lbl != null and is_instance_valid(lbl):
 		var c: Color = kit.get_meta("counter_col", Color.WHITE)
 		lbl.modulate = Color(c.r, c.g, c.b, 0.2 if ads else 1.0)
@@ -220,7 +220,7 @@ static func tick(kit: Node3D, delta: float, spin_rate: float, heat: float, strea
 		(rings[0] as Node3D).rotate_z(delta * spin_rate)
 	if rings.size() >= 2 and is_instance_valid(rings[1]):
 		(rings[1] as Node3D).rotate_z(-delta * spin_rate * 1.45)
-	var lbl: Label3D = kit.get_meta("counter", null)
+	var lbl: Label3D = kit.get_meta("counter") if kit.has_meta("counter") else null
 	if lbl != null and is_instance_valid(lbl):
 		lbl.scale = lbl.scale.lerp(Vector3.ONE, minf(1.0, delta * 10.0))
 	for m: ShaderMaterial in kit.get_meta("crystals", []):
@@ -235,7 +235,7 @@ static func tick(kit: Node3D, delta: float, spin_rate: float, heat: float, strea
 static func set_kills(kit: Node3D, count: int, pulse: bool = false) -> void:
 	if kit == null or not is_instance_valid(kit):
 		return
-	var lbl: Label3D = kit.get_meta("counter", null)
+	var lbl: Label3D = kit.get_meta("counter") if kit.has_meta("counter") else null
 	if lbl == null or not is_instance_valid(lbl):
 		return
 	lbl.text = "%02d" % mini(maxi(count, 0), 99)

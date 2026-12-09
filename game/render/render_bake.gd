@@ -387,7 +387,10 @@ func _ground_ok(img: Image, ymin: float, ymax: float, lut: PackedInt32Array) -> 
 			best = k
 	var expect := 32 + int(round((0.0 - ymin) / (ymax - ymin) * 223.0))
 	print("[RenderBake] ground check: got %d expected %d" % [best, expect])
-	return best >= 0 and absi(best - expect) <= 2
+	# Allow half a metre of error (small maps like HopeLite have fine height
+	# steps, so a few steps off is still correct), and never less than 2 steps.
+	var tol := maxi(2, int(ceil(0.5 / (ymax - ymin) * 223.0)))
+	return best >= 0 and absi(best - expect) <= tol
 
 
 ## Debug: the last baked textures (for screenshots / tests).
