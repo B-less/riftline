@@ -395,9 +395,12 @@ func _build_loadout_page(root: Control) -> void:
 	for c: String in Models.CAMOS.keys():
 		var arr: Array = Models.CAMOS[c]
 		var cc: Color = arr[1] if c != "Dragon Gold" else Color(1.0, 0.75, 0.3)
+		if c == "Molten Lava":
+			cc = Color(1.0, 0.38, 0.05)
 		cg.add_child(_swatch(c, cc, func() -> void:
 			camo = c
 			_save_profile()
+			_rebuild_preview()
 			loadout_changed.emit(outfit, camo)
 		))
 
@@ -717,6 +720,13 @@ func _rebuild_preview() -> void:
 	var lv := Evo.level(primary)
 	var gm: MeshInstance3D = _preview_soldier.get("gun_mesh")
 	EvoFx.apply_skin(gm, primary, lv)
+	if gm != null and lv < 5 and camo == "Molten Lava":
+		var lm := ShaderMaterial.new()
+		lm.shader = preload("res://game/evo/lava_skin.gdshader")
+		lm.set_shader_parameter("gun_len", gm.get_aabb().size.z)
+		lm.set_shader_parameter("z_front", gm.get_aabb().position.z)
+		lm.next_pass = gm.material_overlay
+		gm.material_overlay = lm
 	if gm != null:
 		EvoKit.rebuild(primary, lv, gm.owner if gm.owner is Node3D else gm.get_parent())
 	if _preview_spirit != null:

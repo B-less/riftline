@@ -58,6 +58,8 @@ Four guns can evolve (looks only, stats never change):
 
 Levels 1–7: glowing animated skin → Evo tracers and muzzle flash → Evo impacts → particles drifting off the gun → kill effects and banner → spirit animal on kills and inspects → max-level glow and a special Evo inspect (hold INSP).
 Evo guns also get an **armour kit** (`game/evo/evo_kit.gd`): trim and crystals (LV1), armour plates (LV3), crystal mag plates (LV4), the animal head on the muzzle (LV5), ears / horns / wings / hood that flex open (LV6), and crown crystals, a glowing core and tail blades (LV7). At LV7 reloads become **Evo reloads**: same speed, with themed bursts on mag out, mag in and the bolt, and the kit flaring open.
+From LV5 the gun is fully repainted in the theme's livery, and every Evo gun gets a **special sight**: a dressed-up red dot with a themed reticle (wolf head, dragon eye, fangs, wings) or a dressed-up scope with an animated scope view (lightning, flames, venom, frost).
+**Molten Lava** is an animated camo for every gun (Loadout tab): black basalt with glowing, flowing cracks and a lava sight. On Evo guns it shows until the LV5 repaint takes over.
 Kills with the gun earn XP (100, +50 headshot); matches earn Evo tokens to buy the next level. The EVO GUNS tab has upgrades, an on/off switch per gun and "Unlock all levels" for testing. Other LAN players see your Evo skin, tracers and impacts.
 
 ## Controls

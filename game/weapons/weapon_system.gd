@@ -15,6 +15,7 @@ const GunModel := preload("res://game/weapons/gun_model.gd")
 const Evo := preload("res://game/evo/evo.gd")
 const EvoFx := preload("res://game/evo/evo_fx.gd")
 const EvoKit := preload("res://game/evo/evo_kit.gd")
+const LAVA := preload("res://game/evo/lava_skin.gdshader")
 
 ## Primary, secondary, melee.
 var loadout: Array[String] = ["ar", "pistol", "knife"]
@@ -176,6 +177,8 @@ func set_camo(camo_name: String) -> void:
 	camo = camo_name
 	if models != null:
 		models.call("apply_camo", camo_name)
+	if not weapons.is_empty():
+		refresh_evo()   # animated camos (Molten Lava) live on the gun overlay
 
 
 func setup(p_player: Node3D, p_camera: Camera3D, p_world: Node, p_fx: Node, p_sfx: Node) -> void:
@@ -304,12 +307,29 @@ func _apply_evo(w: Dictionary) -> void:
 	if mesh != null:
 		var glb: Node3D = mesh.owner if mesh.owner is Node3D else mesh.get_parent()
 		w["evo_kit"] = EvoKit.rebuild(id, lv, glb, (model["parts"] as Dictionary).get("mag"), String(def.get("optic", "")) if lv >= 1 else "")
+		# Molten Lava camo: shows on any gun without the full Evo repaint (LV5+).
+		# On LV1-4 Evo guns the Evo glow still runs on top of the lava.
+		var lava := lv < 5 and camo == "Molten Lava" and not bool(def.get("melee", false))
+		for c in glb.get_children():
+			if c.name == "EvoOptic":
+				glb.remove_child(c)
+				c.queue_free()
+		if lava:
+			var aabb := mesh.get_aabb()
+			var lm := ShaderMaterial.new()
+			lm.shader = LAVA
+			lm.set_shader_parameter("gun_len", aabb.size.z)
+			lm.set_shader_parameter("z_front", aabb.position.z)
+			lm.next_pass = w.get("evo_mat")
+			mesh.material_overlay = lm
+			if lv <= 0:
+				EvoKit.build_skin_optic("lava", glb, String(def.get("optic", "")))
 		# The themed reticle replaces the plain red dot.
 		var body: Node3D = (model["parts"] as Dictionary).get("body")
 		if body != null:
 			for n in body.get_children():
 				if n is MeshInstance3D and (n as MeshInstance3D).mesh is SphereMesh:
-					(n as MeshInstance3D).visible = lv <= 0
+					(n as MeshInstance3D).visible = lv <= 0 and not lava
 	# Evo reloads at max level (same timing as the normal ones).
 	var clips: Dictionary = w["clips"]
 	if not clips.has("reload_tac_base") and clips.has("reload_tac"):
@@ -457,6 +477,8 @@ func scope_theme() -> Dictionary:
 	var w := current()
 	var lv := int(w.get("evo", 0))
 	if lv <= 0:
+		if camo == "Molten Lava":
+			return {"style": 4, "col": Color(1.0, 0.5, 0.1)}
 		return {}
 	var id := String(w["def"]["id"])
 	var th := Evo.theme(id)

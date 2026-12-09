@@ -72,6 +72,8 @@ const CAMOS := {
 	"Crimson": [Color(0.12, 0.05, 0.05), Color(0.5, 0.07, 0.06), Color(0.6, 0.1, 0.08), 1.0, Color(0.25, 0.03, 0.03), Color(0.08, 0.06, 0.06), 1.4, 0.0, 0.6, 0.4],
 	"Obsidian": [Color(0.03, 0.03, 0.035), Color(0.04, 0.04, 0.045), Color(0.05, 0.05, 0.06), 0.0, Color(), Color(), 1.0, 0.0, 0.9, 0.2],
 	"Dragon Gold": [Color(1.0, 0.75, 0.3), Color(0.95, 0.7, 0.25), Color(0.08, 0.07, 0.06), 0.0, Color(), Color(), 1.0, 0.0, 1.0, 0.22],
+	# Animated: the gun itself gets the lava overlay (see weapon_system._apply_evo).
+	"Molten Lava": [Color(0.04, 0.035, 0.03), Color(0.05, 0.04, 0.035), Color(0.06, 0.05, 0.04), 0.0, Color(), Color(), 1.0, 0.0, 0.6, 0.45],
 }
 
 var camo: String = "Factory"
