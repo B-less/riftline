@@ -521,7 +521,7 @@ func _physics_process(delta: float) -> void:
 	# Far away bots skip skeletal animation (big map performance).
 	var cam := get_viewport().get_camera_3d()
 	if cam != null and not bool(soldier.get("ragdolled")):
-		soldier.call("update_lod", global_position.distance_to(cam.global_position))
+		soldier.call("update_lod", global_position.distance_to(cam.global_position), cam.is_position_in_frustum(global_position + Vector3(0, 1.0, 0)))
 	soldier.set("aim_pitch", _aim_pitch)
 	soldier.set_motion(spd, 0.0, 0.0 if is_on_floor() else 1.0, 1.0 if state == AIState.ENGAGE else 0.6)
 

@@ -115,7 +115,7 @@ func _process(delta: float) -> void:
 		_flash.visible = _flash_t < 0.05
 	var cam := get_viewport().get_camera_3d()
 	if cam != null and soldier != null and not dead:
-		soldier.call("update_lod", global_position.distance_to(cam.global_position))
+		soldier.call("update_lod", global_position.distance_to(cam.global_position), cam.is_position_in_frustum(global_position + Vector3(0, 1.0, 0)))
 	if not _has_state or dead:
 		return
 	# Extrapolate slightly with velocity, then ease toward it (hides 20 Hz updates).

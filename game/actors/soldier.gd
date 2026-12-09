@@ -327,7 +327,8 @@ func _make_ik(root_bone: String, tip_bone: String, target: Node3D, magnet: Vecto
 
 
 ## Rifle shouldered: butt in the right shoulder pocket, barrel along the aim line.
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
+	_tick_anim(delta)
 	if gun_root == null or ragdolled or not gun_root.visible:
 		return
 	var sk := skeleton.global_transform
@@ -365,6 +366,9 @@ func _build_tree() -> void:
 	tree = AnimationTree.new()
 	model.add_child(tree)
 	tree.root_node = NodePath("..")
+	# Advanced by hand (_tick_anim) so far and off-screen soldiers animate at a
+	# lower rate: skeletal blending is the biggest CPU cost on weak phones.
+	tree.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
 	tree.anim_player = tree.get_path_to(anim)
 	_blend = AnimationNodeBlendTree.new()
 
@@ -513,11 +517,36 @@ func _set_ik(on: bool) -> void:
 # ------------------------------------------------------------------------------
 var lod: int = 0
 var _lod_meshes: Array = []
+var on_screen := true
+var _anim_acc := 0.0
+var _anim_frame := 0
+## Set on the Low preset: cheaper soldiers (closer IK cut-off, slower far animation).
+static var low_end := false
+
+
+func _tick_anim(delta: float) -> void:
+	if tree == null or ragdolled or not tree.active:
+		return
+	_anim_acc += delta
+	_anim_frame += 1
+	var every := 1
+	if not on_screen:
+		every = 6
+	elif lod >= 1:
+		every = 3 if low_end else 2
+	elif low_end:
+		every = 2 if is_inside_tree() and get_viewport().get_camera_3d() != null and global_position.distance_to(get_viewport().get_camera_3d().global_position) > 8.0 else 1
+	if _anim_frame % every != 0:
+		return
+	tree.advance(_anim_acc)
+	_anim_acc = 0.0
 
 
 ## 0 = full (IK hands, shadows), 1 = medium (no IK, no shadows), 2 = hidden.
-func update_lod(cam_dist: float) -> void:
-	var want := 0 if cam_dist < 35.0 else (1 if cam_dist < 150.0 else 2)
+func update_lod(cam_dist: float, seen: bool = true) -> void:
+	on_screen = seen
+	var near := 12.0 if low_end else 35.0
+	var want := 0 if cam_dist < near else (1 if cam_dist < 150.0 else 2)
 	if want == lod:
 		return
 	if _lod_meshes.is_empty():

@@ -9,6 +9,7 @@ const WATER_SHADER := preload("res://game/water.gdshader")
 const FENCE_SHADER := preload("res://game/fence.gdshader")
 const SETTINGS_PATH := "user://graphics.cfg"
 const RenderBake := preload("res://game/render/render_bake.gd")
+const SoldierLOD := preload("res://game/actors/soldier.gd")
 
 enum Quality { LOW, MEDIUM, HIGH }
 const QUALITY_NAMES := ["Low", "Medium", "High"]
@@ -1108,6 +1109,7 @@ func apply_quality(q: int, save: bool = true) -> void:
 	_res_max = vp.scaling_3d_scale
 	_res = _res_max
 	RenderingServer.global_shader_parameter_set("rl_detail", float(quality))
+	SoldierLOD.low_end = quality == 0
 	for n in get_tree().get_nodes_in_group("far_detail"):
 		(n as Node3D).visible = quality != Quality.LOW
 	if player != null and player.get("camera") != null:
