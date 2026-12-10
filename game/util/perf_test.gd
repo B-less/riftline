@@ -60,29 +60,42 @@ func _steps() -> Array:
 		if c is CanvasLayer and c != self:
 			huds.append(c)
 	var res: float = vp.scaling_3d_scale
-	var bake_on: float = 1.0
-	return [
+	var bake_on: float = float(RenderingServer.global_shader_parameter_get("rl_bake_on"))
+	var fog: bool = env.fog_enabled
+	var bg := env.background_mode
+	var bg_col := env.background_color
+	var amb_src := env.ambient_light_source
+	var amb_col := env.ambient_light_color
+	var refl := env.reflected_light_source
+	var probe_vis: bool = probe != null and probe.visible
+	var adj: bool = env.adjustment_enabled
+	var tm := env.tonemap_mode
+	var occ: bool = vp.use_occlusion_culling
+	var steps := [
 		["Baked shadows", func(): RenderingServer.global_shader_parameter_set("rl_bake_on", 0.0), func(): RenderingServer.global_shader_parameter_set("rl_bake_on", bake_on)],
-		["Fog", func(): env.fog_enabled = false, func(): env.fog_enabled = true],
+		["Fog", func(): env.fog_enabled = false, func(): env.fog_enabled = fog],
 		["Sky (plain colour instead)", func():
 			env.background_mode = Environment.BG_COLOR
 			env.background_color = Color(0.55, 0.62, 0.72),
-			func(): env.background_mode = Environment.BG_SKY],
+			func():
+				env.background_mode = bg
+				env.background_color = bg_col],
 		["Sky lighting / reflections", func():
 			env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 			env.ambient_light_color = Color(0.55, 0.55, 0.6)
 			env.reflected_light_source = Environment.REFLECTION_SOURCE_DISABLED,
 			func():
-				env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-				env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY],
-		["Reflection probe", func(): if probe: probe.visible = false, func(): if probe: probe.visible = true],
+				env.ambient_light_source = amb_src
+				env.ambient_light_color = amb_col
+				env.reflected_light_source = refl],
+		["Reflection probe", func(): if probe: probe.visible = false, func(): if probe: probe.visible = probe_vis],
 		["Colour grading + tone mapping", func():
 			env.adjustment_enabled = false
 			env.tonemap_mode = Environment.TONE_MAPPER_LINEAR,
 			func():
-				env.adjustment_enabled = true
-				env.tonemap_mode = Environment.TONE_MAPPER_AGX],
-		["Occlusion culling", func(): RenderingServer.viewport_set_use_occlusion_culling(vprid, false), func(): RenderingServer.viewport_set_use_occlusion_culling(vprid, true)],
+				env.adjustment_enabled = adj
+				env.tonemap_mode = tm],
+		["Occlusion culling", func(): RenderingServer.viewport_set_use_occlusion_culling(vprid, false), func(): RenderingServer.viewport_set_use_occlusion_culling(vprid, occ)],
 		["Your gun (viewmodel)", func(): weapons.visible = false, func(): weapons.visible = true],
 		["Soldiers / bots", func():
 			for s in soldiers: if is_instance_valid(s): s.visible = false,
@@ -92,8 +105,20 @@ func _steps() -> Array:
 			for h in huds: h.visible = false,
 			func():
 				for h in huds: h.visible = true],
-		["Resolution 60% -> 35%", func(): vp.scaling_3d_scale = 0.35, func(): vp.scaling_3d_scale = res],
+		["Resolution %d%% -> 35%%" % roundi(res * 100.0), func(): vp.scaling_3d_scale = 0.35, func(): vp.scaling_3d_scale = res],
 	]
+	# Only list what is actually on right now (Low already turns some off).
+	var keep := []
+	for st in steps:
+		var n := String(st[0])
+		if (n == "Fog" and not fog) or (n == "Baked shadows" and bake_on < 0.5) \
+				or (n == "Reflection probe" and not probe_vis) \
+				or (n == "Colour grading + tone mapping" and not adj and tm == Environment.TONE_MAPPER_LINEAR) \
+				or (n == "Sky lighting / reflections" and amb_src != Environment.AMBIENT_SOURCE_SKY and refl == Environment.REFLECTION_SOURCE_DISABLED) \
+				or (n == "Occlusion culling" and not occ) or (n.begins_with("Resolution") and res <= 0.36):
+			continue
+		keep.append(st)
+	return keep
 
 
 func _measure(seconds: float) -> float:
@@ -108,6 +133,10 @@ func _measure(seconds: float) -> float:
 
 func _run() -> void:
 	var world: Node = main.get("world")
+	var game0 = main.get("game")
+	if game0 == null or int(game0.get("mode")) == 0:
+		_label.text = "PERFORMANCE TEST\n\nStart a match first (PLAY -> Practice -> START), then open Menu -> Settings -> Run performance test.\n\nThe main menu is not what we need to measure."
+		return
 	var auto_res: bool = bool(world.get("auto_res"))
 	world.call("set_auto_res", false, false)
 	# Measure the game, not the menu: close the menu and look through your eyes.
@@ -137,7 +166,8 @@ func _run() -> void:
 		lines.append([String(s[0]), on_ms - off_ms])
 	world.call("set_auto_res", auto_res, false)
 	lines.sort_custom(func(a, b) -> bool: return float(a[1]) > float(b[1]))
-	var txt := "PERFORMANCE TEST\nNormal frame: %.0f ms (%.0f FPS)\nTime saved by turning off:\n" % [base, 1000.0 / maxf(1.0, base)]
+	var qn: Array = ["LOW", "MEDIUM", "HIGH"]
+	var txt := "PERFORMANCE TEST (graphics: %s)\nNormal frame: %.0f ms (%.0f FPS)\nTime saved by turning off:\n" % [qn[clampi(int(world.get("quality")), 0, 2)], base, 1000.0 / maxf(1.0, base)]
 	for l in lines:
 		txt += "  %-30s %+.0f ms\n" % [l[0], -float(l[1])]
 	txt += "\nScreenshot this and send it."

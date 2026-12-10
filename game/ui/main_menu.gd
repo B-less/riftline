@@ -69,6 +69,15 @@ var _preview_root: Node3D
 var _preview_soldier: Node3D
 var _preview_cam: Camera3D
 var _preview_spirit: Node3D
+var _preview_sv: SubViewport
+## Weak GPUs (PowerVR GE8300 etc.): the world behind the menu is drawn ONCE
+## into a small picture and the main 3D view is switched off while the menu
+## is open. The orbiting live view cost ~250 ms a frame on the SM1 tablet.
+var _still_tex: TextureRect
+var _still_vp: SubViewport
+var _still_cam: Camera3D
+var _still_on := false
+var _still_age := 0.0
 var _primary_btns: Dictionary = {}
 var _evo_list: VBoxContainer
 var _evo_tokens: Label
@@ -629,6 +638,55 @@ func _evo_card(gid: String) -> Control:
 func _on_evo_changed() -> void:
 	_refresh_evo_page()
 	_rebuild_preview()
+	_set_still(_weak())
+
+
+func _weak() -> bool:
+	if world == null:
+		return false
+	return int(world.get("quality")) == 0 or bool(world.call("is_weak_gpu"))
+
+
+## Freeze the menu backdrop: one render of the map into a small picture,
+## main 3D view off. Turning it off restores the live 3D view.
+func _set_still(on: bool) -> void:
+	var vp := get_viewport()
+	if _preview_sv != null:
+		_preview_sv.scaling_3d_scale = 0.75 if on else 1.0
+	if not on:
+		if _still_on:
+			vp.disable_3d = false
+			_still_tex.visible = false
+			_still_on = false
+		return
+	if _still_vp == null:
+		_still_vp = SubViewport.new()
+		_still_vp.size = Vector2i(640, 400)
+		_still_vp.msaa_3d = Viewport.MSAA_DISABLED
+		_still_vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
+		_still_cam = Camera3D.new()
+		_still_cam.fov = 60.0
+		_still_cam.far = 900.0
+		_still_vp.add_child(_still_cam)
+		add_child(_still_vp)
+		_still_tex = TextureRect.new()
+		_still_tex.texture = _still_vp.get_texture()
+		_still_tex.set_anchors_preset(Control.PRESET_FULL_RECT)
+		_still_tex.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		_still_tex.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+		_still_tex.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var root_c: Control = get_child(0) as Control
+		root_c.add_child(_still_tex)
+		root_c.move_child(_still_tex, 0)
+	_still_vp.world_3d = vp.find_world_3d()
+	var eye := Vector3(sin(_orbit_t) * 48.0, 14.0, cos(_orbit_t) * 48.0)
+	_still_cam.global_transform = Transform3D(Basis.looking_at(Vector3(0, 3, 0) - eye, Vector3.UP), eye)
+	_still_cam.current = true
+	_still_vp.render_target_update_mode = SubViewport.UPDATE_ONCE
+	_still_age = 0.0
+	_still_tex.visible = true
+	vp.disable_3d = true
+	_still_on = true
 	evo_changed.emit()
 
 
@@ -718,6 +776,7 @@ func _build_preview(root: Control) -> void:
 	sv.transparent_bg = true
 	sv.msaa_3d = Viewport.MSAA_DISABLED
 	svc.add_child(sv)
+	_preview_sv = sv
 	_preview_root = Node3D.new()
 	sv.add_child(_preview_root)
 	var env := WorldEnvironment.new()
@@ -793,7 +852,7 @@ func _rebuild_preview() -> void:
 		gun_name = "%s  LV %d" % [Evo.theme(primary)["name"], lv]
 	if lv >= 6:
 		# The spirit animal looms behind your soldier.
-		_preview_spirit = EvoFx.make_spirit(primary, 2.6, true)
+		_preview_spirit = EvoFx.make_spirit(primary, 2.6, not _weak())
 		_preview_spirit.position = Vector3(0.0, 1.15, -1.6)
 		_preview_root.add_child(_preview_spirit)
 	_gun_label.text = "%s   •   %s" % [gun_name, outfit.to_upper()]
@@ -891,6 +950,7 @@ func open(world_parent: Node3D) -> void:
 
 func close() -> void:
 	visible = false
+	_set_still(false)
 	# The preview soldier lives in its own viewport: hide it so it stops animating.
 	if _preview_soldier != null and is_instance_valid(_preview_soldier):
 		_preview_soldier.visible = false
@@ -923,7 +983,12 @@ func _process(delta: float) -> void:
 		_preview_soldier.rotation.y += delta * 0.35
 	if _preview_spirit != null and visible:
 		_preview_spirit.position.y = 1.15 + sin(Time.get_ticks_msec() * 0.0015) * 0.05
-	if not visible or menu_cam == null or not menu_cam.is_inside_tree():
+	if _still_on and visible and _still_age < 3.0:
+		# Draw it again once the map and its baked shadows have settled.
+		_still_age += delta
+		if _still_age >= 3.0:
+			_still_vp.render_target_update_mode = SubViewport.UPDATE_ONCE
+	if not visible or _still_on or menu_cam == null or not menu_cam.is_inside_tree():
 		return
 	_orbit_t += delta * 0.05
 	var eye := Vector3(sin(_orbit_t) * 48.0, 14.0, cos(_orbit_t) * 48.0)
