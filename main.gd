@@ -287,6 +287,7 @@ func _setup_menu() -> void:
 	)
 	# Kill cam takes over the screen: hide the touch controls while it runs.
 	game.killcam.active_changed.connect(func(on: bool) -> void:
+		touch_hud.release_all_touches()
 		touch_hud.visible = (not on) and game.mode != MatchScript.Mode.MENU and not menu.visible
 	)
 	game.mode_changed.connect(func(m: int) -> void:
@@ -2292,12 +2293,14 @@ class TouchHUD extends CanvasLayer:
 				if _dmg_dirs.size() > 4:
 					_dmg_dirs.pop_front()
 			"died":
+				release_all_touches()
 				_dead_t = 0.0
 				var w := String(data.get("weapon", ""))
 				_death_text = "KILLED BY %s  [%s]%s" % [data.get("killer", "?"), w, "  HEADSHOT" if bool(data.get("head", false)) else ""]
 				_death_label.add_theme_color_override("font_color", Color(1.0, 0.45, 0.4))
 				_death_label.visible = true
 			"spawn":
+				release_all_touches()
 				_dead_t = -1.0
 				_death_label.visible = false
 				_dmg_dirs.clear()
@@ -2831,6 +2834,10 @@ class TouchHUD extends CanvasLayer:
 
 	func _input(event: InputEvent) -> void:
 		if not visible or _settings_panel.visible or (_emote_panel != null and _emote_panel.visible):
+			# Hidden (kill cam, menus): still let go of anything a finger
+			# lifts from, or fire/aim stay held after you respawn.
+			if event is InputEventScreenTouch and not (event as InputEventScreenTouch).pressed:
+				_release_finger((event as InputEventScreenTouch).index)
 			return
 
 		if _edit_mode:
@@ -2920,6 +2927,30 @@ class TouchHUD extends CanvasLayer:
 			if btn.active_finger == drag.index and _look_finger == -1:
 				player.add_look_delta(drag.relative)
 				return
+
+	func _release_finger(index: int) -> void:
+		if index == _joystick.active_finger:
+			_joystick.end_touch()
+		if index == _look_finger:
+			_look_finger = -1
+		for id in _buttons.keys():
+			var btn: TouchActionButton = _buttons[id]
+			if btn.active_finger == index:
+				btn.release_finger()
+
+	## Lets go of every button, the joystick and the look finger (when the HUD
+	## is hidden, and on death/respawn), so nothing stays pressed.
+	func release_all_touches() -> void:
+		for id in _buttons.keys():
+			var btn: TouchActionButton = _buttons[id]
+			if btn.active_finger != -1 or btn.is_pressed_state:
+				btn.release_finger()
+		if _joystick != null and _joystick.active_finger != -1:
+			_joystick.end_touch()
+		_look_finger = -1
+		if player != null:
+			player.set_ads_held(false)
+		fire_state_changed.emit(false)
 
 	func _on_action_pressed(action_id: String) -> void:
 		match action_id:

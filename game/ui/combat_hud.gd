@@ -443,8 +443,9 @@ func _build_br() -> void:
 
 	_heal_btn = _styled_button("HEAL", Color(0.85, 0.25, 0.25), false)
 	_heal_btn.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
-	_heal_btn.offset_left = 196.0
-	_heal_btn.offset_right = 316.0
+	# Left of the weapon table: the right side is full of action buttons.
+	_heal_btn.offset_left = -316.0
+	_heal_btn.offset_right = -196.0
 	_heal_btn.offset_top = -150.0
 	_heal_btn.offset_bottom = -102.0
 	_heal_btn.pressed.connect(func() -> void: game.call("use_med"))
