@@ -140,19 +140,9 @@ func _make_vp(size: Vector2i) -> SubViewport:
 	return vp
 
 
-## The bake must see the full surface shader (it writes the bake values);
-## the Low preset's lite shader is switched back on afterwards.
+## Both surface shaders (full and Low's lite) write the bake values when
+## they see a bake camera, so the bake works on every preset.
 func _bake(key: String) -> void:
-	var PW = load("res://game/port_world.gd")
-	var was_lite: bool = PW.lite
-	if was_lite:
-		PW.set_lite(false)
-	await _bake_inner(key)
-	if was_lite and int(world.get("quality")) == 0:
-		PW.set_lite(true)
-
-
-func _bake_inner(key: String) -> void:
 	_busy = true
 	var a: Dictionary = AREAS[key]
 	var c: Vector3 = a["center"]
