@@ -550,6 +550,7 @@ func _bake_nav() -> void:
 
 
 func _apply_nav(nm: NavigationMesh) -> void:
+	preload("res://game/ai/nav_prune.gd").prune(nm)
 	_nav_region.navigation_mesh = nm
 	NavigationServer3D.region_set_navigation_mesh(_nav_region.get_rid(), nm)
 	nav_ready = true
