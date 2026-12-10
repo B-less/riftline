@@ -474,6 +474,14 @@ func _process(delta: float) -> void:
 # Animation tree
 # ------------------------------------------------------------------------------
 
+## 4.7 wants named blend points; 4.5 has no name argument.
+func _add_point(space: AnimationNodeBlendSpace1D, clip_name: String, pos: float) -> void:
+	if Engine.get_version_info()["minor"] >= 7:
+		space.call("add_blend_point", _clip(clip_name), pos, -1, StringName(clip_name))
+	else:
+		space.add_blend_point(_clip(clip_name), pos)
+
+
 func _clip(name: String) -> AnimationNodeAnimation:
 	var a := AnimationNodeAnimation.new()
 	a.animation = P + name
@@ -502,17 +510,17 @@ func _build_tree() -> void:
 	_blend = AnimationNodeBlendTree.new()
 
 	var loco := AnimationNodeBlendSpace1D.new()
-	loco.add_blend_point(_clip("Idle"), 0.0)
-	loco.add_blend_point(_clip("Walk"), 1.6)
-	loco.add_blend_point(_clip("Jog_Fwd"), 4.0)
-	loco.add_blend_point(_clip("Sprint"), 7.5)
+	_add_point(loco, "Idle", 0.0)
+	_add_point(loco, "Walk", 1.6)
+	_add_point(loco, "Jog_Fwd", 4.0)
+	_add_point(loco, "Sprint", 7.5)
 	loco.min_space = 0.0
 	loco.max_space = 8.0
 	_blend.add_node("loco", loco, Vector2(0, 0))
 
 	var crouch_loco := AnimationNodeBlendSpace1D.new()
-	crouch_loco.add_blend_point(_clip("Crouch_Idle"), 0.0)
-	crouch_loco.add_blend_point(_clip("Crouch_Fwd"), 2.5)
+	_add_point(crouch_loco, "Crouch_Idle", 0.0)
+	_add_point(crouch_loco, "Crouch_Fwd", 2.5)
 	crouch_loco.min_space = 0.0
 	crouch_loco.max_space = 3.0
 	_blend.add_node("crouch_loco", crouch_loco, Vector2(0, 200))

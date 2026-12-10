@@ -34,7 +34,8 @@ const UITheme := preload("res://game/ui/ui_theme.gd")
 func _ready() -> void:
 	# The on-disk shader cache crashed some phone drivers (PowerVR GE8300) on
 	# the next launch. It is off now; delete any cache an older build left.
-	_remove_dir("user://shader_cache")
+	if not bool(ProjectSettings.get_setting("rendering/shader_compiler/shader_cache/enabled", false)):
+		_remove_dir("user://shader_cache")   # stale cache from old builds crashed PowerVR
 	# One look for every screen (menu, HUD, panels).
 	get_tree().root.theme = UITheme.get_theme()
 	# Show a loading screen immediately, then build the game over several frames
@@ -1441,7 +1442,7 @@ class HUDLayoutStore extends RefCounted:
 			file.store_string(JSON.stringify(layout, "\t"))
 
 
-class VirtualJoystick extends Control:
+class TouchJoystick extends Control:
 	var config: ControlsConfig
 	var active_finger: int = -1
 
@@ -1810,7 +1811,7 @@ class TouchHUD extends CanvasLayer:
 	var _over_t: float = -1.0
 	var _health: int = 100
 
-	var _joystick: VirtualJoystick
+	var _joystick: TouchJoystick
 	var _buttons: Dictionary = {}
 	var _ammo_prompt: Label
 	var _weapon_names: HBoxContainer
@@ -1861,8 +1862,8 @@ class TouchHUD extends CanvasLayer:
 		_on_viewport_resized()
 
 	func _build_joystick() -> void:
-		_joystick = VirtualJoystick.new()
-		_joystick.name = "VirtualJoystick"
+		_joystick = TouchJoystick.new()
+		_joystick.name = "TouchJoystick"
 		add_child(_joystick)
 		var vp := get_viewport().get_visible_rect().size
 		_joystick.setup(controls_config, Vector2(vp.x * 0.14, vp.y * 0.72))

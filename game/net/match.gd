@@ -1181,7 +1181,9 @@ func net_protocol() -> String:
 		if cfg.has(StringName(m["name"])):
 			parts.append("%s/%d" % [m["name"], (m["args"] as Array).size()])
 	parts.sort()
-	_proto = "%s-%08x" % [String(ProjectSettings.get_setting("application/config/version", "?")), hash(",".join(parts))]
+	# Engine version too: 4.5 and 4.7 builds can't share a LAN game.
+	var ev: Dictionary = Engine.get_version_info()
+	_proto = "%s-g%d.%d-%08x" % [String(ProjectSettings.get_setting("application/config/version", "?")), ev["major"], ev["minor"], hash(",".join(parts))]
 	return _proto
 
 

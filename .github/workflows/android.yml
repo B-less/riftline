@@ -2,7 +2,7 @@ name: Build Android APK
 
 on:
   push:
-    branches: [main]
+    branches: [main, godot-4.7]
     tags: ["v*"]
   pull_request:
   workflow_dispatch:
@@ -12,7 +12,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  GODOT_VERSION: "4.5.1"
+  GODOT_VERSION: "4.7.2"
   GODOT_RELEASE: "stable"
   EXPORT_PRESET: "Android"
 
@@ -67,7 +67,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p ~/.config/godot
-          for f in editor_settings-4.tres editor_settings-4.5.tres; do
+          for f in editor_settings-4.tres editor_settings-4.5.tres editor_settings-4.7.tres; do
             cat > ~/.config/godot/$f <<EOF
           [gd_resource type="EditorSettings" format=3]
 
@@ -114,20 +114,20 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p build
-          ~/godot/godot --headless --path . --export-debug "${EXPORT_PRESET}" build/RIFTLINE-debug.apk
-          test -s build/RIFTLINE-debug.apk
+          ~/godot/godot --headless --path . --export-debug "${EXPORT_PRESET}" build/RIFTLINE-47-debug.apk
+          test -s build/RIFTLINE-47-debug.apk
           ls -lh build
 
-      - name: Export Vulkan test APK
-        # Second APK ("RIFTLINE Vulkan", installs next to the normal one) that
-        # uses Godot's Vulkan Mobile renderer instead of OpenGL. If Vulkan
-        # can't start on a device, Godot falls back to OpenGL by itself.
+      - name: Export shader-cache test APK
+        # Second APK ("RIFTLINE 4.7 Cache", installs next to the others) with
+        # Godot's shader cache turned back on. On 4.5 the cache crashed the
+        # PowerVR driver on the second launch; 4.7 works around PowerVR bugs.
         run: |
           set -euo pipefail
           cp project.godot "$RUNNER_TEMP/project.godot.bak"
-          sed -i 's/^renderer\/rendering_method.mobile=.*/renderer\/rendering_method.mobile="mobile"/' project.godot
-          grep -n 'rendering_method' project.godot
-          ~/godot/godot --headless --path . --export-debug "Android Vulkan" build/RIFTLINE-vulkan-debug.apk || echo "Vulkan export failed"
+          sed -i 's/^shader_compiler\/shader_cache\/enabled=false/shader_compiler\/shader_cache\/enabled=true/' project.godot
+          grep -n 'shader_cache' project.godot
+          ~/godot/godot --headless --path . --export-debug "Android Cache" build/RIFTLINE-47-cache-debug.apk || echo "Cache export failed"
           cp "$RUNNER_TEMP/project.godot.bak" project.godot
           ls -lh build
 
