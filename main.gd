@@ -2350,7 +2350,22 @@ class TouchHUD extends CanvasLayer:
 			l.text = "%s   %s%s   %s" % [e["killer"], e["weapon"], "  ◎" if bool(e["head"]) else "", e["victim"]]
 			l.add_theme_font_size_override("font_size", 16)
 			l.add_theme_color_override("font_color", Color(1.0, 0.9, 0.6) if mine else Color(0.95, 0.96, 0.98))
-			chip.add_child(l)
+			var evo_gun := String(e.get("evo", ""))
+			if evo_gun != "" and Evo.is_evo(evo_gun):
+				# Evo kill: the skin's emblem and colours.
+				var th := Evo.theme(evo_gun)
+				var ca: Color = th["a"]
+				sb.bg_color = Color(ca.r * 0.35, ca.g * 0.35, ca.b * 0.35, 0.82)
+				sb.border_color = th["b"]
+				sb.set_border_width_all(1)
+				var row := HBoxContainer.new()
+				row.add_theme_constant_override("separation", 6)
+				row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+				row.add_child(preload("res://game/ui/evo_badge.gd").make(evo_gun, 20.0))
+				row.add_child(l)
+				chip.add_child(row)
+			else:
+				chip.add_child(l)
 			chip.set_meta("entry", e)
 			_feed_box.add_child(chip)
 

@@ -46,7 +46,8 @@ static func gun_set(p: Dictionary) -> Dictionary:
 		"holster": _holster(),
 		"first_draw": _first_draw(p),
 		"mantle": _mantle(),
-		"inspects": [_inspect_side(p), _inspect_flip(p), _inspect_mag(p), _inspect_special(p)],
+		# (a magazine on top of the gun has no drop-and-show inspect)
+		"inspects": [_inspect_side(p), _inspect_flip(p), _inspect_special(p)] if p.get("mag_top", false) else [_inspect_side(p), _inspect_flip(p), _inspect_mag(p), _inspect_special(p)],
 		"inspect_long": _inspect_long(p),
 	}
 
@@ -98,6 +99,12 @@ static func _reload(p: Dictionary, empty: bool) -> Dictionary:
 	if pistol:
 		mag_out = Vector3(0, -0.11, 0.025)
 		mag_near = Vector3(0, -0.09, 0.02)
+	if p.get("mag_top", false):
+		# Magazine on top (bullpup PDW): tilt it up at the rear, slide it back
+		# off the gun, and in again the same way.
+		mag_out = Vector3(0.0, 0.07, 0.17)
+		mag_near = Vector3(0.0, 0.05, 0.12)
+		mag_entry = Vector3(0.0, 0.01, 0.02)
 	var tilt := Vector3(6, -10, -24) if not pistol else Vector3(8, -6, -14)
 	var tracks := {}
 	var events: Array = [[0.05, "cloth"]]

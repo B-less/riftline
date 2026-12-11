@@ -872,7 +872,7 @@ func _update_fpp_camera(k: Array, v: Array, delta: float, slow: bool) -> void:
 			var lv := int(_info.get("evo", 0))
 			if lv > 0 and Evo.is_evo(gun):
 				var th := Evo.theme(gun)
-				_ui_reticle.scope_style = int({"wolf": 0, "dragon": 1, "viper": 2, "phoenix": 3}.get(String(th.get("animal", "")), 0))
+				_ui_reticle.scope_style = int({"wolf": 0, "dragon": 1, "viper": 2, "phoenix": 3, "seraph": 3}.get(String(th.get("animal", "")), 0))
 				_ui_reticle.scope_col = th["a"]
 			else:
 				_ui_reticle.scope_style = -1

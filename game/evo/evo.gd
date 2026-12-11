@@ -34,6 +34,11 @@ const THEMES := {
 		"a": Color(0.3, 1.0, 0.25), "b": Color(0.8, 1.0, 0.35),
 		"trail": "bubble", "tagline": "Toxic glow and rising venom; a cobra rears from the smoke.",
 	},
+	"px90": {
+		"name": "IMPERIAL SERAPH", "animal": "seraph",
+		"a": Color(1.0, 0.76, 0.3), "b": Color(1.0, 0.96, 0.84),
+		"trail": "ember", "tagline": "Molten gold light flows through pearl armour; angel wings breathe, and a halo crowns every kill.",
+	},
 	"sniper": {
 		"name": "FROST PHOENIX", "animal": "phoenix",
 		"a": Color(0.4, 0.85, 1.0), "b": Color(0.85, 0.65, 1.0),

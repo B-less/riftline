@@ -42,10 +42,15 @@ func build(id: String, def: Dictionary) -> Dictionary:
 
 	var trig := bone_pos(sk, to_glb, "Trigger", Vector3(0, -0.02, 0.05))
 	var offset := TRIGGER_AT - trig
+	# Bullpups (magazine on top, action behind the grip) sit a little lower and
+	# further forward so the long receiver doesn't fill the screen.
+	var mag_top: bool = def.get("mag_top", false)
+	var shift := Vector3(0, -0.035, -0.06) if mag_top else Vector3.ZERO
+	offset += shift
 	glb.position = offset
 	var p := func(name: String, fb: Vector3) -> Vector3:
 		return bone_pos(sk, to_glb, name, fb - offset) + offset
-	var trigger: Vector3 = TRIGGER_AT
+	var trigger: Vector3 = TRIGGER_AT + shift
 	var muzzle: Vector3 = p.call("Attach_Muzzle", Vector3(0, offset.y + aabb.end.y - 0.04, offset.z + aabb.position.z + 0.01))
 	if sk.find_bone("Attach_Muzzle") < 0:
 		muzzle = Vector3(0, trigger.y + 0.05, aabb.position.z + offset.z + 0.01)
@@ -77,6 +82,10 @@ func build(id: String, def: Dictionary) -> Dictionary:
 				lh_pos = Vector3(0, muzzle.y - 0.04, lerpf(trigger.z, muzzle.z, 0.55))
 		"smg":
 			lh_pos = Vector3(0, muzzle.y - 0.04, lerpf(trigger.z, muzzle.z, 0.62))
+			if def.get("mag_top", false):
+				# Bullpup PDW: support hand on the front of the thumb-hole loop.
+				lh_pos = trigger + Vector3(-0.004, -0.028, -0.082)
+				lh_rot = Vector3(-10, 0, -80)
 		_:
 			# Support hand well forward on the handguard (more control).
 			lh_pos = Vector3(-0.004, muzzle.y - 0.038, lerpf(trigger.z, muzzle.z, 0.6))
@@ -104,7 +113,11 @@ func build(id: String, def: Dictionary) -> Dictionary:
 
 	# --- Animated part proxies linked to the model's bones -------------------
 	var mag_proxy: Node3D = models.part(root, "mag", mag)
-	var drop: MeshInstance3D = models.box(mag_proxy, Vector3(0, -0.07, 0), Vector3(0.028, 0.13, 0.06), "polymer")
+	var drop: MeshInstance3D
+	if mag_top:
+		drop = models.box(mag_proxy, Vector3(0, 0.0, 0.0), Vector3(0.048, 0.03, 0.36), "polymer")
+	else:
+		drop = models.box(mag_proxy, Vector3(0, -0.07, 0), Vector3(0.028, 0.13, 0.06), "polymer")
 	drop.name = "DropMesh"
 	drop.visible = false
 	var bolt_bones: Array[String] = []
@@ -126,6 +139,8 @@ func build(id: String, def: Dictionary) -> Dictionary:
 
 	# --- Reload choreography profile -----------------------------------------
 	var mag_bottom := mag + Vector3(0, -0.1 if cls != "pistol" else -0.07, 0.01)
+	if mag_top:
+		mag_bottom = mag + Vector3(-0.01, 0.025, 0.15)   # grab the rear of the top magazine
 	var pull := Vector3(0, 0, 0.06)
 	if cls == "pistol":
 		pull = Vector3(0, 0, 0.035)
@@ -138,6 +153,7 @@ func build(id: String, def: Dictionary) -> Dictionary:
 		"tac_time": def["tac_time"], "empty_time": def["empty_time"],
 		"flourish": "spin" if cls == "pistol" else "rack",
 		"pistol": cls == "pistol",
+		"mag_top": mag_top,
 		"shells": def["action"] == "pump",
 		"rh_to_bolt": bolt_pos + Vector3(0.035, 0.005, 0.02) - rh_pos,
 	}

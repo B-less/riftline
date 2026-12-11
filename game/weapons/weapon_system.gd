@@ -935,8 +935,18 @@ func _on_event(ev: String) -> void:
 		"evo_roar":
 			_evo_surge = 1.0
 			_play_sound("evo_roar", -4.0)
+		"mag_out", "mag_in":
+			# Evo guns use their theme's magazine sounds.
+			if int(w.get("evo", 0)) >= 1:
+				_play_sound(("evo_magout_" if ev == "mag_out" else "evo_magin_") + _evo_animal(w), -3.0)
+			else:
+				_play_sound(ev, -3.0)
 		_:
 			_play_sound(ev, -6.0 if ev == "cloth" else -3.0)
+
+
+func _evo_animal(w: Dictionary) -> String:
+	return String(Evo.theme(String((w["def"] as Dictionary).get("id", ""))).get("animal", "wolf"))
 
 
 func _play_sound(sound: String, vol: float = 0.0) -> void:
@@ -1122,6 +1132,9 @@ func _fire(w: Dictionary) -> void:
 		slide_locked = true
 	ammo_changed.emit()
 	_play_sound(String(def["sound"]), 0.0)
+	# Evo guns (LV2+) add their theme's tail to every shot.
+	if int(w.get("evo", 0)) >= 2:
+		_play_sound("evo_tail_" + _evo_animal(w), -9.0)
 
 	# Hitscan with spread (shotguns fire several pellets)
 	var speed: float = Vector2(player.velocity.x, player.velocity.z).length()

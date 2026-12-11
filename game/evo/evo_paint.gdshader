@@ -4,7 +4,7 @@ shader_type spatial;
 // recessed panel seams, and theme-specific metallic scales/chevrons.
 render_mode blend_mix, depth_draw_never, cull_back, specular_schlick_ggx;
 
-uniform float style = 0.0;      // 0 wolf, 1 dragon, 2 viper, 3 phoenix
+uniform float style = 0.0;      // 0 wolf, 1 dragon, 2 viper, 3 phoenix, 4 imperial seraph
 uniform float coverage = 1.0;   // 0..1 how much of the gun is repainted
 uniform float gun_len = 0.8;
 uniform float z_front = -0.4;
@@ -52,6 +52,7 @@ void fragment() {
 	float rough = 0.28;
 	float gold = 0.0;
 	vec3 accent = vec3(0.3, 0.7, 1.0);
+	float holy = 0.0;   // glowing molten-gold veins (Imperial Seraph)
 
 	if (style < 0.5) {
 		// Thunder Wolf: satin pearl-ceramic upper, dark forged carbon lower, brushed gold inlays.
@@ -89,7 +90,7 @@ void fragment() {
 		metal = mix(0.7, 0.9, scale_mask);
 		rough = mix(0.28, 0.16, scale_mask);
 		accent = vec3(0.35, 1.0, 0.25);
-	} else {
+	} else if (style < 3.5) {
 		// Frost Phoenix: frosted titanium & glacier pearl with gold feather chevrons.
 		float grad = smoothstep(0.12, 0.92, along);
 		col = mix(vec3(0.94, 0.97, 1.0), vec3(0.42, 0.7, 0.92), grad) * mix(0.94, 1.05, brush);
@@ -98,6 +99,25 @@ void fragment() {
 		metal = mix(0.28, 0.65, grad);
 		rough = mix(0.26, 0.18, grad);
 		accent = vec3(0.45, 0.88, 1.0);
+	} else {
+		// Imperial Seraph: glazed pearl armour with molten gold light flowing
+		// through it, and polished black underneath (day and night).
+		float lower = 1.0 - smoothstep(-0.05, -0.035, h);
+		vec3 pearl = vec3(0.97, 0.95, 0.9) * mix(0.97, 1.03, brush);
+		col = mix(pearl, vec3(0.06, 0.055, 0.06) * carbon, lower);
+		// Thin wavy gold lines flowing from the stock toward the muzzle.
+		float w1 = h * 26.0 + sin(along * 14.0 - TIME * 0.8) * 0.35 + sin(along * 37.0) * 0.08;
+		float w2 = h * 41.0 - sin(along * 11.0 + 1.7 - TIME * 0.6) * 0.45;
+		float l1 = 1.0 - smoothstep(0.015, 0.05, abs(fract(w1) - 0.5));
+		float l2 = (1.0 - smoothstep(0.01, 0.035, abs(fract(w2) - 0.5))) * 0.8;
+		float pulse_v = 0.65 + 0.35 * smoothstep(0.6, 1.0, sin(along * 9.0 + TIME * 2.0) * 0.5 + 0.5);
+		float vein = max(l1, l2) * pulse_v;
+		float band = (1.0 - smoothstep(0.0, 0.003, abs(h + 0.03))) + (1.0 - smoothstep(0.0, 0.002, abs(h + 0.042)));
+		gold = clamp(vein * (1.0 - lower) + band, 0.0, 1.0);
+		holy = vein * (1.0 - lower) * (0.75 + 0.25 * sin(TIME * 2.2 + along * 12.0));
+		metal = mix(0.1, 0.85, lower);
+		rough = mix(0.18, 0.14, lower);
+		accent = vec3(1.0, 0.8, 0.35);
 	}
 
 	vec3 gold_c = vec3(1.0, 0.8, 0.36) * mix(0.9, 1.1, brush);
@@ -120,6 +140,7 @@ void fragment() {
 	METALLIC = metal * 0.65;
 	ROUGHNESS = rough;
 	EMISSION = mix(env * (0.04 + 0.42 * fres), env * col, metal) * mix(0.32, 0.62, metal)
-		+ accent * (muzzle_heat * 0.55 + streak * fres * 0.35);
+		+ accent * (muzzle_heat * 0.55 + streak * fres * 0.35)
+		+ vec3(1.0, 0.74, 0.3) * holy * (0.9 + streak * 0.6);
 	ALPHA = clamp(coverage, 0.0, 1.0);
 }

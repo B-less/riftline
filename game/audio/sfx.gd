@@ -452,6 +452,38 @@ func _build_library() -> void:
 		{"type": "sine", "start": 0.08, "decay": 0.4, "gain": 0.25, "freq": 3136.0},
 		{"type": "noise", "attack": 0.01, "decay": 0.15, "gain": 0.25, "hp": 6000.0},
 	])
+	# Imperial Seraph reload moment: a bright choir-like chord with a shimmer.
+	_lib["evo_choir"] = _synth(1.1, [
+		{"type": "sine", "attack": 0.08, "hold": 0.15, "decay": 0.3, "gain": 0.3, "freq": 523.0},
+		{"type": "sine", "attack": 0.1, "hold": 0.15, "decay": 0.3, "gain": 0.25, "freq": 659.0},
+		{"type": "sine", "attack": 0.12, "hold": 0.15, "decay": 0.32, "gain": 0.22, "freq": 784.0},
+		{"type": "sine", "start": 0.1, "attack": 0.1, "decay": 0.35, "gain": 0.18, "freq": 1568.0},
+		{"type": "noise", "attack": 0.15, "decay": 0.3, "gain": 0.12, "hp": 6000.0},
+	])
+	# Themed layers for every Evo gun (LV2+): a short tail on each shot, and
+	# reload sounds that replace the plain magazine clicks.
+	var themes := {
+		"wolf": {"tail": [{"type": "noise", "attack": 0.003, "decay": 0.04, "gain": 0.5, "hp": 3000.0}, {"type": "sine", "decay": 0.08, "gain": 0.25, "freq": 2200.0, "freq_end": 600.0}],
+			"out": [{"type": "noise", "decay": 0.05, "gain": 0.6, "hp": 2800.0}, {"type": "sine", "decay": 0.12, "gain": 0.3, "freq": 1500.0, "freq_end": 500.0}],
+			"in": [{"type": "click", "gain": 0.7}, {"type": "noise", "start": 0.02, "decay": 0.06, "gain": 0.6, "hp": 3500.0}, {"type": "sine", "start": 0.02, "decay": 0.15, "gain": 0.3, "freq": 900.0, "freq_end": 2400.0}]},
+		"dragon": {"tail": [{"type": "noise", "attack": 0.01, "decay": 0.09, "gain": 0.45, "lp": 1800.0, "lp_end": 400.0}],
+			"out": [{"type": "noise", "attack": 0.02, "decay": 0.12, "gain": 0.6, "lp": 2200.0, "lp_end": 500.0}],
+			"in": [{"type": "click", "gain": 0.8}, {"type": "sine", "decay": 0.12, "gain": 0.5, "freq": 150.0, "freq_end": 70.0}, {"type": "noise", "start": 0.01, "decay": 0.12, "gain": 0.4, "lp": 1600.0}]},
+		"viper": {"tail": [{"type": "noise", "attack": 0.005, "decay": 0.05, "gain": 0.35, "hp": 5000.0}],
+			"out": [{"type": "noise", "attack": 0.02, "hold": 0.05, "decay": 0.08, "gain": 0.5, "hp": 4500.0}],
+			"in": [{"type": "click", "gain": 0.7}, {"type": "noise", "start": 0.01, "attack": 0.01, "decay": 0.1, "gain": 0.45, "hp": 4500.0}]},
+		"phoenix": {"tail": [{"type": "sine", "decay": 0.07, "gain": 0.25, "freq": 3136.0}, {"type": "noise", "decay": 0.03, "gain": 0.25, "hp": 6500.0}],
+			"out": [{"type": "sine", "decay": 0.12, "gain": 0.3, "freq": 2637.0}, {"type": "noise", "decay": 0.05, "gain": 0.3, "hp": 6000.0}],
+			"in": [{"type": "click", "gain": 0.7}, {"type": "sine", "start": 0.01, "decay": 0.18, "gain": 0.35, "freq": 2093.0}, {"type": "sine", "start": 0.05, "decay": 0.2, "gain": 0.25, "freq": 3136.0}]},
+		"seraph": {"tail": [{"type": "sine", "decay": 0.06, "gain": 0.22, "freq": 1568.0}, {"type": "sine", "decay": 0.06, "gain": 0.16, "freq": 2093.0}, {"type": "noise", "decay": 0.025, "gain": 0.2, "hp": 5000.0}],
+			"out": [{"type": "sine", "attack": 0.01, "decay": 0.12, "gain": 0.3, "freq": 1047.0, "freq_end": 1568.0}, {"type": "noise", "decay": 0.05, "gain": 0.25, "hp": 5000.0}],
+			"in": [{"type": "click", "gain": 0.7}, {"type": "sine", "start": 0.01, "decay": 0.2, "gain": 0.3, "freq": 1568.0}, {"type": "sine", "start": 0.04, "decay": 0.25, "gain": 0.25, "freq": 2093.0}, {"type": "sine", "start": 0.08, "decay": 0.3, "gain": 0.2, "freq": 2637.0}]},
+	}
+	for an: String in themes.keys():
+		var t: Dictionary = themes[an]
+		_lib["evo_tail_" + an] = _synth(0.3, t["tail"])
+		_lib["evo_magout_" + an] = _synth(0.4, t["out"])
+		_lib["evo_magin_" + an] = _synth(0.5, t["in"])
 	# Blood-crystal heal: palm slice, needle jab, crystal draining.
 	_lib["heal_slice"] = _synth(0.35, [
 		{"type": "noise", "attack": 0.02, "decay": 0.06, "gain": 0.6, "hp": 3500.0, "lp": 9000.0},

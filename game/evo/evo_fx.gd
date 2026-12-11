@@ -12,7 +12,7 @@ const Shapes := preload("res://game/evo/evo_shapes.gd")
 const SKIN := preload("res://game/evo/evo_skin.gdshader")
 const PAINT := preload("res://game/evo/evo_paint.gdshader")
 
-const STYLE := {"wolf": 0.0, "dragon": 1.0, "viper": 2.0, "phoenix": 3.0}
+const STYLE := {"wolf": 0.0, "dragon": 1.0, "viper": 2.0, "phoenix": 3.0, "seraph": 4.0}
 
 var sfx: Node
 var quality: int = 1
@@ -365,6 +365,8 @@ func moment_sound(gun: String) -> String:
 			return "evo_flame"
 		"viper":
 			return "evo_hiss"
+		"seraph":
+			return "evo_choir"
 	return "evo_frost"
 
 

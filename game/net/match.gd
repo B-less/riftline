@@ -872,7 +872,14 @@ func _on_local_hurt(from_pos: Vector3) -> void:
 func on_bot_killed(bot: Node, head: bool) -> void:
 	kills += 1
 	bot.set("deaths", int(bot.get("deaths")) + 1)
-	_add_feed("YOU", String(bot.get("bot_name")), String(weapons.call("short_name")), head)
+	# Evo guns: skin emblem in the kill feed (LV2+) and a themed loot crate
+	# where the enemy fell (LV3+).
+	var evo_lv := int(weapons.call("evo_level"))
+	var cur: Dictionary = weapons.call("current")
+	var gid := String((cur.get("def", {}) as Dictionary).get("id", ""))
+	_add_feed("YOU", String(bot.get("bot_name")), String(weapons.call("short_name")), head, gid if evo_lv >= 2 else "")
+	if evo_lv >= 3 and pickups != null and bot is Node3D:
+		pickups.call("add_evo_crate", (bot as Node3D).global_position, gid)
 	_check_ffa_win("YOU", kills)
 	_br_check()
 
@@ -928,8 +935,8 @@ func _restart_ffa() -> void:
 	hud_event.emit("feed", {})
 
 
-func _add_feed(killer: String, victim: String, weapon: String, head: bool) -> void:
-	kill_feed.append({"killer": killer, "victim": victim, "weapon": weapon, "head": head, "t": 0.0})
+func _add_feed(killer: String, victim: String, weapon: String, head: bool, evo_gun: String = "") -> void:
+	kill_feed.append({"killer": killer, "victim": victim, "weapon": weapon, "head": head, "t": 0.0, "evo": evo_gun})
 	if kill_feed.size() > 5:
 		kill_feed.pop_front()
 	hud_event.emit("feed", {})

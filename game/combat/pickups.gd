@@ -8,13 +8,14 @@ const Prof := preload("res://game/util/prof.gd")
 ## HUD shows a PICK UP button that swaps it with your primary.
 
 const Catalog := preload("res://game/weapons/gun_catalog.gd")
+const Evo := preload("res://game/evo/evo.gd")
 
 const PICK_RANGE := 2.0
 const DROP_LIFE := 35.0
 const MAX_DROPS := 10
 const GUN_RESPAWN := 30.0
 const CRATE_RESPAWN := 25.0
-const FLOOR_GUNS := ["sniper", "pump", "dmr", "ks12", "ak", "vx5", "smg", "sniper", "pump", "dmr"]
+const FLOOR_GUNS := ["sniper", "pump", "dmr", "ks12", "ak", "vx5", "smg", "px90", "sniper", "pump", "dmr"]
 
 var game: Node
 var player: Node3D
@@ -195,6 +196,87 @@ func _add_crate(pos: Vector3, home: bool = true) -> void:
 var _next_uid := ""
 
 
+## Evo kill reward: a crate in the skin's colours where the enemy fell. Walking
+## over it refills every gun's ammo and adds a grenade. Vanishes after 30 s.
+func add_evo_crate(pos: Vector3, gun: String) -> void:
+	var EvoKit = load("res://game/evo/evo_kit.gd")
+	var th := Evo.theme(gun)
+	if th.is_empty():
+		return
+	var style: Dictionary = EvoKit.STYLE.get(String(th["animal"]), EvoKit.STYLE["wolf"])
+	var root := Node3D.new()
+	add_child(root)
+	# Land on the ground under the body (or right where it fell, on a roof).
+	var space := get_world_3d().direct_space_state
+	var hit := space.intersect_ray(PhysicsRayQueryParameters3D.create(pos + Vector3(0, 1.0, 0), pos + Vector3(0, -4.0, 0), 1))
+	root.global_position = (hit["position"] as Vector3) if not hit.is_empty() else pos
+	var holder := Node3D.new()
+	root.add_child(holder)
+	var parts := [
+		[Vector3(0, 0.17, 0), Vector3(0.56, 0.3, 0.4), String(style["plate"])],
+		[Vector3(0, 0.34, 0), Vector3(0.6, 0.05, 0.44), String(style["trim"])],
+		[Vector3(0, 0.03, 0), Vector3(0.6, 0.06, 0.44), String(style["dark"])],
+		[Vector3(0.285, 0.17, 0), Vector3(0.02, 0.3, 0.3), String(style["trim"])],
+		[Vector3(-0.285, 0.17, 0), Vector3(0.02, 0.3, 0.3), String(style["trim"])],
+	]
+	for pr: Array in parts:
+		var mi := MeshInstance3D.new()
+		var bm := BoxMesh.new()
+		bm.size = pr[1]
+		mi.mesh = bm
+		mi.material_override = EvoKit.mat(String(pr[2]), th["a"])
+		mi.position = pr[0]
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		holder.add_child(mi)
+	# Glowing crystal on the lid and a soft beam of light so it's easy to spot.
+	var gem := MeshInstance3D.new()
+	var pm := PrismMesh.new()
+	pm.size = Vector3(0.12, 0.2, 0.12)
+	gem.mesh = pm
+	var gm := StandardMaterial3D.new()
+	gm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	gm.albedo_color = (th["a"] as Color).lerp(Color.WHITE, 0.3)
+	gem.material_override = gm
+	gem.position = Vector3(0, 0.47, 0)
+	holder.add_child(gem)
+	var beam := MeshInstance3D.new()
+	var cm := CylinderMesh.new()
+	cm.top_radius = 0.18
+	cm.bottom_radius = 0.3
+	cm.height = 2.4
+	cm.radial_segments = 10
+	cm.cap_top = false
+	cm.cap_bottom = false
+	beam.mesh = cm
+	var bmat := StandardMaterial3D.new()
+	bmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	bmat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	bmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	bmat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var ca: Color = th["a"]
+	bmat.albedo_color = Color(ca.r, ca.g, ca.b, 0.16)
+	beam.material_override = bmat
+	beam.position = Vector3(0, 1.2, 0)
+	beam.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(beam)
+	var tag := Label3D.new()
+	tag.text = "%s CRATE" % String(th["name"])
+	tag.position = Vector3(0, 0.8, 0)
+	tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	tag.font_size = 22
+	tag.pixel_size = 0.004
+	tag.outline_size = 6
+	tag.modulate = (th["b"] as Color)
+	tag.visible = false
+	root.add_child(tag)
+	if sfx != null:
+		sfx.call("play_at", "evo_kill", root.global_position, -8.0)
+	items.append({"node": root, "kind": "evo_crate", "id": gun, "ammo": 0, "reserve": 0,
+		"life": 30.0, "home": Vector3.INF, "respawn": -1.0, "tag": tag, "holder": holder,
+		"uid": "e%d" % _uid_n})
+	_uid_n += 1
+
+
 func remove_uid(uid: String) -> void:
 	for it in items:
 		if String(it.get("uid", "")) == uid and float(it["respawn"]) <= 0.0:
@@ -288,6 +370,16 @@ func _scan() -> void:
 				picked.emit("AMMO REFILLED")
 				_remove(it)
 			continue
+		if it["kind"] == "evo_crate":
+			_take_ammo(-1)
+			if int(weapons.get("grenades_left")) < 3:
+				weapons.set("grenades_left", int(weapons.get("grenades_left")) + 1)
+				weapons.emit_signal("grenades_changed", int(weapons.get("grenades_left")))
+			picked.emit("%s CRATE: AMMO + GRENADE" % String(Evo.theme(String(it["id"])).get("name", "EVO")))
+			if sfx != null:
+				sfx.play("evo_level", -6.0)
+			_remove(it)
+			continue
 		if it["kind"] == "armor":
 			if int(it["ammo"]) > int(game.get("armor")):
 				game.call("add_armor", int(it["ammo"]))
@@ -380,7 +472,7 @@ func drop_local_primary() -> void:
 func place_br_loot(spots: Array[Vector3], seed_val: int) -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = seed_val
-	var guns := ["ar", "ak", "smg", "vx5", "pump", "ks12", "sniper", "dmr", "ar", "ak", "smg", "vx5"]
+	var guns := ["ar", "ak", "smg", "px90", "vx5", "pump", "ks12", "sniper", "dmr", "ar", "ak", "smg", "px90", "vx5"]
 	var n := 0
 	for spot in spots:
 		var count := 1 if rng.randf() < 0.6 else 2

@@ -6,7 +6,7 @@ extends RefCounted
 ## optic: red_dot | scope | irons
 ## action: auto | semi | pump | bolt
 
-const PRIMARIES := ["ar", "ak", "smg", "vx5", "pump", "ks12", "sniper", "dmr"]
+const PRIMARIES := ["ar", "ak", "smg", "px90", "vx5", "pump", "ks12", "sniper", "dmr"]
 
 const GUNS := {
 	"ar": {
@@ -29,6 +29,14 @@ const GUNS := {
 		"spread_hip": 2.6, "spread_ads": 0.35, "recoil_pitch": 0.38, "kick_z": 0.025, "kick_rot": 2.5,
 		"recoil_yaw": [0.15, -0.18, 0.12, -0.08, 0.2, -0.22, 0.1, -0.05],
 		"ads_time": 0.18, "sound": "shot_smg", "tracer_every": 4, "tac_time": 1.8, "empty_time": 2.25,
+	},
+	"px90": {
+		"name": "PX-90 SOVEREIGN", "model": "PDW_Bullpup", "class": "smg", "optic": "red_dot", "action": "auto",
+		"rpm": 900.0, "damage": 20, "head_mult": 1.8, "mag": 50, "reserve": 200, "range": 95.0,
+		"spread_hip": 2.4, "spread_ads": 0.3, "recoil_pitch": 0.3, "kick_z": 0.022, "kick_rot": 2.0,
+		"recoil_yaw": [0.1, -0.12, 0.08, -0.06, 0.12, -0.1, 0.06, -0.04],
+		"ads_time": 0.17, "sound": "shot_smg", "tracer_every": 4, "tac_time": 2.0, "empty_time": 2.5,
+		"mag_top": true,
 	},
 	"vx5": {
 		"name": "VX-5 STINGER", "model": "SMG_Compact_East", "class": "smg", "optic": "red_dot", "action": "auto",

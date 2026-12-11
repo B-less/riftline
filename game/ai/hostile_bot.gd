@@ -81,7 +81,7 @@ func _ready() -> void:
 	soldier = Soldier.new()
 	add_child(soldier)
 	var outfits: Array = Soldier.OUTFITS.keys()
-	var guns := ["ar", "ak", "smg", "vx5", "ks12", "dmr"]
+	var guns := ["ar", "ak", "smg", "px90", "vx5", "ks12", "dmr"]
 	var gid: String = guns[_rng.randi() % guns.size()]
 	var gdef: Dictionary = Catalog.GUNS[gid]
 	gun_name = String(gdef["name"]).get_slice(" ", 0)
