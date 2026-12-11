@@ -1,0 +1,451 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Hotspot Manager</title>
+<style>
+:root{--bg:#0d0f1a;--card:#151a2c;--card2:#1c2238;--line:#252c48;--text:#eef1fb;--mut:#8a93b6;--acc:#ff8a3d;--acc2:#ff3d7f;--ok:#3ddc97;--warn:#ffc34d;--bad:#ff5470}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;background:var(--bg);color:var(--text);font:15px/1.45 system-ui,-apple-system,Roboto,sans-serif}
+body{padding-bottom:88px}
+header{display:flex;align-items:center;justify-content:space-between;padding:18px 18px 4px}
+h1{font-size:21px;margin:0;font-weight:750;letter-spacing:-.2px}
+h2{font-size:13px;margin:22px 4px 8px;color:var(--mut);font-weight:650;text-transform:uppercase;letter-spacing:.8px}
+.badge{font-size:12px;padding:5px 11px;border-radius:20px;background:var(--card2);color:var(--mut);border:1px solid var(--line);white-space:nowrap}
+.badge.ok{background:rgba(61,220,151,.14);color:var(--ok);border-color:rgba(61,220,151,.35)}
+.badge.root{background:rgba(255,138,61,.14);color:var(--acc);border-color:rgba(255,138,61,.4)}
+main{padding:4px 14px}
+section{display:none}section.on{display:block;animation:fade .2s ease}
+@keyframes fade{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
+.card{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:16px;margin:12px 0}
+.muted{color:var(--mut)}.small{font-size:13px}.tiny{font-size:12px}
+.row{display:flex;align-items:center;gap:10px}.between{justify-content:space-between}.grow{flex:1;min-width:0}
+.btn{appearance:none;border:0;border-radius:12px;padding:11px 16px;font:600 14px system-ui,Roboto,sans-serif;background:var(--card2);color:var(--text);border:1px solid var(--line)}
+.btn:active{transform:scale(.97)}
+.btn.pri{background:linear-gradient(135deg,var(--acc),var(--acc2));border:0;color:#fff}
+.btn.bad{background:rgba(255,84,112,.14);color:var(--bad);border-color:rgba(255,84,112,.35)}
+.btn.sm{padding:7px 12px;font-size:13px;border-radius:10px}
+.btn.wide{width:100%}
+.btn[disabled]{opacity:.45}
+/* power */
+.hero{text-align:center;padding:22px 16px 18px}
+.power{width:168px;height:168px;border-radius:50%;margin:6px auto 14px;display:grid;place-items:center;position:relative;background:var(--card2);border:2px solid var(--line);transition:.3s}
+.power svg{width:64px;height:64px;stroke:var(--mut);transition:.3s}
+.power.on{background:radial-gradient(circle at 35% 30%,#ffb06e,var(--acc) 45%,var(--acc2));border-color:transparent;box-shadow:0 0 0 10px rgba(255,138,61,.08),0 0 60px rgba(255,61,127,.35)}
+.power.on svg{stroke:#fff}
+.power.busy::after{content:"";position:absolute;inset:-8px;border-radius:50%;border:3px solid transparent;border-top-color:var(--acc);animation:spin 1s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+.state{font-size:24px;font-weight:750}
+.ssid{color:var(--mut);margin-top:2px;word-break:break-all}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:18px}
+.stat{background:var(--card2);border-radius:14px;padding:10px 6px}
+.stat b{display:block;font-size:17px}
+.stat span{font-size:11.5px;color:var(--mut)}
+.bar{height:9px;border-radius:9px;background:var(--card2);overflow:hidden;margin:8px 0 4px}
+.bar i{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--ok),var(--acc));border-radius:9px;transition:width .4s}
+.bar i.hot{background:linear-gradient(90deg,var(--acc),var(--bad))}
+.big{font-size:22px;font-weight:750}
+.chart{display:flex;align-items:flex-end;gap:7px;height:110px;margin-top:10px}
+.chart div{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;height:100%}
+.chart i{width:100%;background:linear-gradient(180deg,var(--acc),rgba(255,61,127,.55));border-radius:6px 6px 2px 2px;min-height:2px}
+.chart span{font-size:10.5px;color:var(--mut);margin-top:5px}
+.banner{background:linear-gradient(135deg,rgba(255,138,61,.16),rgba(255,61,127,.12));border:1px solid rgba(255,138,61,.35)}
+/* devices */
+.dev{display:flex;gap:12px;align-items:flex-start}
+.avatar{width:42px;height:42px;border-radius:13px;background:var(--card2);display:grid;place-items:center;flex:none;font-weight:700;color:var(--acc)}
+.dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--ok);margin-right:6px;vertical-align:1px}
+.dot.off{background:var(--mut)}.dot.bad{background:var(--bad)}
+.chip{display:inline-block;font-size:11px;padding:2px 8px;border-radius:9px;background:var(--card2);color:var(--mut);margin:4px 4px 0 0}
+.chip.bad{background:rgba(255,84,112,.14);color:var(--bad)}
+.acts{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+.empty{text-align:center;padding:30px 10px;color:var(--mut)}
+/* forms */
+label.f{display:block;margin:12px 0 6px;font-size:13px;color:var(--mut)}
+input,select{width:100%;background:var(--card2);color:var(--text);border:1px solid var(--line);border-radius:12px;padding:12px;font:15px system-ui,Roboto,sans-serif;outline:none}
+input:focus,select:focus{border-color:var(--acc)}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.inrow{display:flex;gap:8px}.inrow select{width:90px;flex:none}
+.sw{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:13px 0;border-top:1px solid var(--line)}
+.sw:first-child{border-top:0;padding-top:2px}
+.toggle{position:relative;width:50px;height:30px;flex:none}
+.toggle input{opacity:0;width:0;height:0}
+.toggle span{position:absolute;inset:0;border-radius:30px;background:var(--card2);border:1px solid var(--line);transition:.2s}
+.toggle span::after{content:"";position:absolute;width:22px;height:22px;left:3px;top:3px;border-radius:50%;background:var(--mut);transition:.2s}
+.toggle input:checked+span{background:var(--acc);border-color:var(--acc)}
+.toggle input:checked+span::after{left:23px;background:#fff}
+.seg{display:flex;background:var(--card2);border-radius:12px;padding:3px;border:1px solid var(--line)}
+.seg button{flex:1;border:0;background:none;color:var(--mut);padding:9px 4px;border-radius:9px;font:600 13px system-ui,Roboto,sans-serif}
+.seg button.on{background:var(--card);color:var(--text);box-shadow:0 1px 4px rgba(0,0,0,.3)}
+.acc{display:flex;gap:12px;align-items:flex-start;padding:13px 0;border-top:1px solid var(--line)}
+.acc:first-child{border-top:0;padding-top:0}
+.ico{width:34px;height:34px;border-radius:10px;display:grid;place-items:center;flex:none;background:var(--card2);font-size:16px}
+.ico.ok{background:rgba(61,220,151,.15);color:var(--ok)}
+ol{margin:8px 0 0;padding-left:20px;color:var(--mut);font-size:13px}ol li{margin:3px 0}
+table{width:100%;border-collapse:collapse;font-size:13px}td{padding:7px 0;border-top:1px solid var(--line)}td:last-child{text-align:right}
+tr:first-child td{border-top:0}
+.y{color:var(--ok)}.n{color:var(--mut)}
+/* nav */
+nav{position:fixed;left:0;right:0;bottom:0;display:flex;background:rgba(13,15,26,.94);backdrop-filter:blur(12px);border-top:1px solid var(--line);padding:6px 4px calc(8px + env(safe-area-inset-bottom))}
+nav button{flex:1;background:none;border:0;color:var(--mut);font:600 11px system-ui,Roboto,sans-serif;padding:6px 0;display:flex;flex-direction:column;align-items:center;gap:3px}
+nav svg{width:23px;height:23px;stroke:currentColor;fill:none;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+nav button.on{color:var(--acc)}
+/* modal & toast */
+.modal{position:fixed;inset:0;background:rgba(5,6,12,.72);display:none;align-items:flex-end;justify-content:center;z-index:20}
+.modal.on{display:flex}
+.sheet{background:var(--card);width:100%;max-width:520px;border-radius:22px 22px 0 0;padding:20px 18px calc(22px + env(safe-area-inset-bottom));border-top:1px solid var(--line);animation:up .22s ease}
+@keyframes up{from{transform:translateY(40px);opacity:.4}to{transform:none;opacity:1}}
+.sheet h3{margin:0 0 6px;font-size:18px}
+.qrbox{background:#fff;border-radius:16px;padding:14px;width:240px;margin:14px auto}
+.qrbox canvas{width:100%;display:block;image-rendering:pixelated}
+#toast{position:fixed;left:50%;bottom:96px;transform:translateX(-50%) translateY(20px);background:#262d4a;color:var(--text);padding:11px 16px;border-radius:12px;font-size:14px;opacity:0;transition:.25s;pointer-events:none;max-width:88vw;text-align:center;z-index:30;box-shadow:0 6px 20px rgba(0,0,0,.4)}
+#toast.on{opacity:1;transform:translateX(-50%)}
+</style>
+</head>
+<body>
+<header><h1>Hotspot Manager</h1><span id="mode" class="badge">…</span></header>
+<main>
+
+<!-- HOME -->
+<section id="home" class="on">
+  <div id="noAccess" class="card banner" style="display:none">
+    <b>Unlock full control</b>
+    <div class="small muted" style="margin:4px 0 10px">Android only lets normal apps watch the hotspot. To turn it on/off, see devices and block them, connect Shizuku (no root needed) or root.</div>
+    <button class="btn pri sm" onclick="go('setup')">Set up access</button>
+  </div>
+  <div class="card hero">
+    <div id="power" class="power" onclick="togglePower()">
+      <svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round"><path d="M12 3v8"/><path d="M6.3 6.8a8 8 0 1 0 11.4 0"/></svg>
+    </div>
+    <div id="state" class="state">…</div>
+    <div id="ssid" class="ssid">&nbsp;</div>
+    <div class="stats">
+      <div class="stat" onclick="go('devices')"><b id="nDev">–</b><span>devices</span></div>
+      <div class="stat"><b id="rDown">–</b><span>↓ download</span></div>
+      <div class="stat"><b id="rUp">–</b><span>↑ upload</span></div>
+    </div>
+  </div>
+  <div class="card">
+    <div class="row between"><span class="muted small">Today</span><span class="tiny muted" id="dayLimTxt"></span></div>
+    <div class="big" id="uToday">–</div>
+    <div class="bar" id="dayBarW"><i id="dayBar"></i></div>
+    <div class="row between" style="margin-top:12px"><span class="muted small" id="cycLbl">This month</span><span class="tiny muted" id="cycLimTxt"></span></div>
+    <div class="big" id="uCycle">–</div>
+    <div class="bar" id="cycBarW"><i id="cycBar"></i></div>
+    <div class="tiny muted" id="uSrc" style="margin-top:8px"></div>
+  </div>
+  <div class="card">
+    <div class="row between"><span class="muted small">Last 7 days</span><span class="tiny muted" id="hTotal"></span></div>
+    <div class="chart" id="chart"></div>
+  </div>
+  <div class="card row">
+    <div class="grow"><b>Share the hotspot</b><div class="small muted">Show a QR code others can scan to join.</div></div>
+    <button class="btn sm" onclick="showQr()">QR code</button>
+  </div>
+</section>
+
+<!-- DEVICES -->
+<section id="devices">
+  <h2>Connected devices</h2>
+  <div id="devNote" class="small muted" style="margin:0 4px"></div>
+  <div id="devList"></div>
+  <h2 id="otherH" style="display:none">Recent &amp; blocked</h2>
+  <div id="devOther"></div>
+</section>
+
+<!-- LIMITS -->
+<section id="limits">
+  <h2>Data limits</h2>
+  <div class="card">
+    <label class="f" style="margin-top:0">Daily limit</label>
+    <div class="inrow"><input id="dayLim" type="number" min="0" inputmode="decimal" placeholder="No limit"><select id="dayUnit"><option>MB</option><option selected>GB</option></select></div>
+    <label class="f">Monthly limit</label>
+    <div class="inrow"><input id="monLim" type="number" min="0" inputmode="decimal" placeholder="No limit"><select id="monUnit"><option>MB</option><option selected>GB</option></select></div>
+    <div class="two">
+      <div><label class="f">Month starts on day</label><input id="cycDay" type="number" min="1" max="28" inputmode="numeric"></div>
+      <div><label class="f">Warn me at</label><select id="warnPct"><option value="0">Never</option><option value="50">50%</option><option value="75">75%</option><option value="80">80%</option><option value="90">90%</option></select></div>
+    </div>
+    <label class="f">When a limit is reached</label>
+    <div class="seg" id="limAct"><button data-v="notify">Just notify me</button><button data-v="off">Turn hotspot off</button></div>
+    <button class="btn pri wide" style="margin-top:16px" onclick="saveLimits()">Save limits</button>
+  </div>
+  <div class="card small muted" id="limNote"></div>
+  <div class="card small muted">Per-device daily limits are set on each device in the Devices tab (needs root).</div>
+</section>
+
+<!-- AUTO -->
+<section id="auto">
+  <h2>Automatic</h2>
+  <div class="card">
+    <div class="two">
+      <div><label class="f" style="margin-top:0">Turn on at</label><input id="onAt" type="time"></div>
+      <div><label class="f" style="margin-top:0">Turn off at</label><input id="offAt" type="time"></div>
+    </div>
+    <div class="tiny muted" style="margin-top:6px">Leave empty for no schedule. Runs every day.</div>
+    <label class="f">Turn off when no device is connected for</label>
+    <select id="idleOff"><option value="0">Never</option><option value="5">5 minutes</option><option value="10">10 minutes</option><option value="15">15 minutes</option><option value="30">30 minutes</option><option value="60">1 hour</option></select>
+    <label class="f">Turn off when battery drops to</label>
+    <select id="batOff"><option value="0">Never</option><option value="10">10%</option><option value="15">15%</option><option value="20">20%</option><option value="30">30%</option></select>
+  </div>
+  <div class="card">
+    <div class="sw"><div><b>Turn on after phone restarts</b><div class="tiny muted">Works with root. Shizuku must be started again after a restart.</div></div><label class="toggle"><input id="bootOn" type="checkbox"><span></span></label></div>
+    <div class="sw"><div><b>Alert me about new devices</b><div class="tiny muted">A notification when a device joins for the first time.</div></div><label class="toggle"><input id="notifyNew" type="checkbox"><span></span></label></div>
+    <div class="sw"><div><b>Background watcher</b><div class="tiny muted">Needed for limits, schedules and alerts. Shows a small status notification.</div></div><label class="toggle"><input id="watch" type="checkbox"><span></span></label></div>
+  </div>
+  <button class="btn pri wide" onclick="saveAuto()">Save</button>
+  <div class="tiny muted" style="margin:12px 4px">Turning the hotspot on or off by itself needs Shizuku or root. Without them you'll get a notification instead.</div>
+</section>
+
+<!-- SETUP -->
+<section id="setup">
+  <h2>Hotspot settings</h2>
+  <div class="card">
+    <label class="f" style="margin-top:0">Name</label>
+    <input id="cSsid" maxlength="32" autocomplete="off" placeholder="My Hotspot">
+    <label class="f">Password</label>
+    <div class="inrow"><input id="cPass" type="password" maxlength="63" autocomplete="off" placeholder="8 characters or more"><button class="btn sm" style="flex:none" onclick="togglePass()" id="eye">Show</button></div>
+    <div class="two">
+      <div><label class="f">Security</label><select id="cSec"><option value="1">WPA2</option><option value="2">WPA2/WPA3</option><option value="3">WPA3</option><option value="0">None (open)</option></select></div>
+      <div class="sysOnly"><label class="f">Band</label><select id="cBand"><option value="1">2.4 GHz</option><option value="2">5 GHz</option><option value="3">2.4 + 5 GHz</option></select></div>
+    </div>
+    <div class="two sysOnly">
+      <div><label class="f">Max devices</label><select id="cMax"><option value="0">No limit</option><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option><option>8</option><option>10</option></select></div>
+      <div><label class="f">Hide network</label><select id="cHidden"><option value="0">Visible</option><option value="1">Hidden</option></select></div>
+    </div>
+    <div class="tiny muted" id="cfgNote" style="margin-top:10px"></div>
+    <button class="btn pri wide" style="margin-top:14px" onclick="saveConfig()">Save hotspot settings</button>
+  </div>
+
+  <h2>Access</h2>
+  <div class="card" id="accList"></div>
+
+  <div class="card" id="offloadCard" style="display:none">
+    <div class="sw"><div><b>Exact per-device counting</b><div class="tiny muted">Turns off hardware tethering offload so every byte passes the firewall. Uses a little more battery. Restart the hotspot after changing.</div></div><label class="toggle"><input id="offload" type="checkbox" onchange="setOffload(this.checked)"><span></span></label></div>
+  </div>
+
+  <h2>What works right now</h2>
+  <div class="card"><table id="feat"></table></div>
+  <div class="tiny muted" style="margin:10px 4px 20px" id="about"></div>
+</section>
+</main>
+
+<nav>
+  <button data-t="home" class="on"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="2"/><path d="M8.5 8.5a5 5 0 0 0 0 7M15.5 8.5a5 5 0 0 1 0 7M5.6 5.6a9 9 0 0 0 0 12.8M18.4 5.6a9 9 0 0 1 0 12.8"/></svg>Hotspot</button>
+  <button data-t="devices"><svg viewBox="0 0 24 24"><rect x="6" y="2.5" width="12" height="19" rx="2.5"/><path d="M11 18h2"/></svg>Devices</button>
+  <button data-t="limits"><svg viewBox="0 0 24 24"><path d="M4 19h16M7 16V9M12 16V5M17 16v-4"/></svg>Limits</button>
+  <button data-t="auto"><svg viewBox="0 0 24 24"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2M9 2.5h6"/></svg>Auto</button>
+  <button data-t="setup"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>Setup</button>
+</nav>
+
+<div class="modal" id="modal" onclick="if(event.target===this)closeModal()"><div class="sheet" id="sheet"></div></div>
+<div id="toast"></div>
+
+<script>
+const $=s=>document.querySelector(s);
+const P={};let N=0;
+function api(m,a){return new Promise(res=>{const id=String(++N);P[id]=res;try{HSM.call(id,m,JSON.stringify(a||{}))}catch(e){delete P[id];res({error:'App bridge missing'})}})}
+window.__res=(id,r)=>{const f=P[id];delete P[id];if(f)f(r)};
+const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function fmt(b){if(b==null||b<0)return '–';if(b<1024)return Math.round(b)+' B';const u=['KB','MB','GB','TB'];let i=-1;do{b/=1024;i++}while(b>=1024&&i<3);return (b<10?b.toFixed(2):b<100?b.toFixed(1):Math.round(b))+' '+u[i]}
+function rate(b){if(!b||b<1)return '0 B/s';return fmt(b)+'/s'}
+let tt;function toast(m){const t=$('#toast');t.textContent=m;t.classList.add('on');clearTimeout(tt);tt=setTimeout(()=>t.classList.remove('on'),3200)}
+
+let S=null,D=null,tab='home',busy=false,filled={},hist=null;
+const MB=1048576;
+
+function go(t){tab=t;document.querySelectorAll('section').forEach(s=>s.classList.toggle('on',s.id===t));document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.t===t));scrollTo(0,0);if(t==='devices')loadDevices();if(t==='home')loadHistory();}
+document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>go(b.dataset.t));
+document.querySelectorAll('.seg button').forEach(b=>b.onclick=()=>{b.parentNode.querySelectorAll('button').forEach(x=>x.classList.toggle('on',x===b))});
+function segVal(id){const b=$('#'+id+' button.on');return b?b.dataset.v:''}
+function setSeg(id,v){document.querySelectorAll('#'+id+' button').forEach(x=>x.classList.toggle('on',x.dataset.v===v))}
+
+async function refresh(){
+  const r=await api('status');
+  if(r.error){toast(r.error);return}
+  S=r;render();
+}
+function render(){
+  const a=S.access,ap=S.ap,cfg=S.config||{};
+  const m=$('#mode');
+  if(a.root){m.textContent='Root';m.className='badge root'}
+  else if(a.shizukuGranted){m.textContent='Shizuku';m.className='badge ok'}
+  else{m.textContent='Limited';m.className='badge'}
+  $('#noAccess').style.display=a.shell?'none':'block';
+  // power
+  const p=$('#power');p.classList.toggle('on',ap.on);
+  if(!busy)p.classList.remove('busy');
+  $('#state').textContent=ap.state===12?'Turning on…':ap.state===10?'Turning off…':ap.on?'Hotspot is on':'Hotspot is off';
+  $('#ssid').textContent=ap.on?(cfg.ssid||'Sharing your connection'):(a.shell?'Tap to turn on':'Tap to open hotspot settings');
+  $('#nDev').textContent=a.shell||ap.clients?ap.clients:'?';
+  $('#rDown').textContent=ap.on&&ap.session>=0?rate(ap.down):'–';
+  $('#rUp').textContent=ap.on&&ap.session>=0?rate(ap.up):'–';
+  // usage
+  const u=S.usage||{},st=S.settings||{};
+  $('#uToday').textContent=fmt(u.today);$('#uCycle').textContent=fmt(u.cycle);
+  bar('day',u.today,st.dayLimitMB*MB);bar('cyc',u.cycle,st.monthLimitMB*MB);
+  $('#cycLbl').textContent=(st.cycleDay>1?'Since '+(u.cycleStart||''):'This month');
+  $('#uSrc').textContent=u.src==='system'?'From Android\'s data records.':'Counted by this app while it runs. Turn on Usage access in Setup for Android\'s exact numbers.';
+  fillForms();renderAccess();
+}
+function bar(k,used,limit){
+  const w=$('#'+k+'BarW'),i=$('#'+k+'Bar'),t=$('#'+k+'LimTxt');
+  if(!limit||limit<=0){w.style.display='none';t.textContent='no limit';return}
+  w.style.display='block';const pct=Math.min(100,Math.max(0,used/limit*100));
+  i.style.width=pct+'%';i.classList.toggle('hot',pct>=80);t.textContent=Math.round(pct)+'% of '+fmt(limit);
+}
+async function loadHistory(){
+  const r=await api('history');if(r.error||!r.days)return;hist=r;
+  const max=Math.max(1,...r.values);let tot=0;
+  $('#chart').innerHTML=r.days.map((d,i)=>{tot+=r.values[i];const dt=new Date(d+'T12:00:00');const l=i===6?'Today':dt.toLocaleDateString(undefined,{weekday:'short'});
+    return `<div><i style="height:${Math.max(2,r.values[i]/max*100)}%"></i><span>${esc(l)}</span></div>`}).join('');
+  $('#hTotal').textContent=fmt(tot)+' total';
+}
+
+async function togglePower(){
+  if(busy||!S)return;
+  if(!S.access.shell){api('openHotspotSettings');toast('Opening Android hotspot settings. Set up access for one-tap control.');return}
+  busy=true;$('#power').classList.add('busy');
+  const want=!S.ap.on;
+  const r=await api('setHotspot',{on:want});
+  if(r.noAccess){api('openHotspotSettings')}
+  else if(r.error){toast(r.error)}
+  else toast(want?'Turning on…':'Turning off…');
+  setTimeout(async()=>{await refresh();busy=false;$('#power').classList.remove('busy')},2500);
+}
+
+/* ---------- devices ---------- */
+async function loadDevices(){
+  const r=await api('devices');if(r.error){toast(r.error);return}D=r;renderDevices();
+}
+function devName(d){return d.name||(d.private?'Device ':'Device ')+d.mac.slice(-5).toUpperCase()}
+function ago(t){if(!t)return'';const s=(Date.now()-t)/1000;if(s<90)return'just now';if(s<3600)return Math.round(s/60)+' min ago';if(s<86400)return Math.round(s/3600)+' h ago';return Math.round(s/86400)+' days ago'}
+function devCard(d){
+  const init=esc((d.name||'?').trim().charAt(0).toUpperCase()||'?');
+  const st=d.blocked?'<span class="dot bad"></span>Blocked':d.connected?'<span class="dot"></span>Connected':'<span class="dot off"></span>Seen '+ago(d.seen);
+  const chips=[d.ip?esc(d.ip):'',d.usb?'USB':'',d.private?'Private MAC':'',d.limitBlocked?'Limit reached':''].filter(Boolean).map(c=>`<span class="chip${c==='Limit reached'?' bad':''}">${c}</span>`).join('');
+  const use=D.root?`<div class="tiny muted" style="margin-top:6px">Today ${fmt(d.today)} · This month ${fmt(d.cycle)}${d.limitMB?' · Limit '+fmt(d.limitMB*MB)+'/day':''}</div>`:'';
+  const canBlock=D.api||D.root;
+  return `<div class="card"><div class="dev"><div class="avatar">${d.name?init:'<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="6" y="3" width="12" height="18" rx="2"/></svg>'}</div>
+  <div class="grow"><b>${esc(devName(d))}</b><div class="small muted">${st}</div><div class="tiny muted" style="font-family:monospace;margin-top:2px">${esc(d.mac)}</div>${chips}${use}
+  <div class="acts"><button class="btn sm" onclick="renameDev('${d.mac}')">Rename</button>
+  ${canBlock?`<button class="btn sm ${d.blocked?'':'bad'}" onclick="blockDev('${d.mac}',${!d.blocked})">${d.blocked?'Unblock':(D.api?'Block':'Cut internet')}</button>`:''}
+  ${D.root?`<button class="btn sm" onclick="limitDev('${d.mac}')">Daily limit</button>`:''}
+  ${!d.connected&&!d.blocked?`<button class="btn sm" onclick="forgetDev('${d.mac}')">Forget</button>`:''}</div></div></div></div>`;
+}
+function renderDevices(){
+  const con=D.list.filter(d=>d.connected),oth=D.list.filter(d=>!d.connected);
+  let note='';
+  if(!D.privileged)note='Android hides the device list from normal apps. Connect Shizuku or root in Setup to see who is connected.';
+  else if(!D.on)note='The hotspot is off.';
+  else if(!D.exact)note='Devices that left recently may still show for a few minutes.';
+  if(D.privileged&&!D.api&&!D.root)note+=(note?' ':'')+'Blocking needs Android 11+ with Shizuku, or root.';
+  $('#devNote').textContent=note;
+  $('#devList').innerHTML=con.length?con.map(devCard).join(''):`<div class="card empty">${D.privileged?(D.on?'No devices connected':'Turn the hotspot on to see devices'):'Device list needs Shizuku or root'}</div>`;
+  $('#otherH').style.display=oth.length?'block':'none';
+  $('#devOther').innerHTML=oth.map(devCard).join('');
+}
+function findDev(mac){return D.list.find(d=>d.mac===mac)||{mac}}
+function renameDev(mac){const d=findDev(mac);
+  sheet(`<h3>Rename device</h3><div class="small muted">${esc(mac)}</div><input id="mName" style="margin-top:14px" maxlength="40" value="${esc(d.name)}" placeholder="e.g. Kofi's laptop"><div class="row" style="margin-top:14px"><button class="btn grow" onclick="closeModal()">Cancel</button><button class="btn pri grow" id="mOk">Save</button></div>`);
+  setTimeout(()=>$('#mName').focus(),200);
+  $('#mOk').onclick=async()=>{await api('rename',{mac,name:$('#mName').value});closeModal();loadDevices()};
+}
+async function blockDev(mac,on){
+  const d=findDev(mac);
+  if(on){
+    const how=D.api?'It will be disconnected and can\'t reconnect until you unblock it.':'Its internet will be cut. It may stay connected to the Wi-Fi.';
+    sheet(`<h3>Block ${esc(devName(d))}?</h3><div class="small muted">${how}</div><div class="row" style="margin-top:16px"><button class="btn grow" onclick="closeModal()">Cancel</button><button class="btn bad grow" id="mOk">Block</button></div>`);
+    await new Promise(r=>$('#mOk').onclick=r);closeModal();
+  }
+  const r=await api('block',{mac,on});
+  if(r.error)toast(r.error);else toast(on?'Blocked':'Unblocked');
+  loadDevices();
+}
+function limitDev(mac){const d=findDev(mac);
+  sheet(`<h3>Daily limit</h3><div class="small muted">${esc(devName(d))} is blocked for the rest of the day when it reaches this. 0 = no limit.</div><div class="inrow" style="margin-top:14px"><input id="mLim" type="number" min="0" inputmode="decimal" value="${d.limitMB?(d.limitMB>=1024?d.limitMB/1024:d.limitMB):''}"><select id="mUnit"><option ${d.limitMB&&d.limitMB<1024?'selected':''}>MB</option><option ${!d.limitMB||d.limitMB>=1024?'selected':''}>GB</option></select></div><div class="row" style="margin-top:14px"><button class="btn grow" onclick="closeModal()">Cancel</button><button class="btn pri grow" id="mOk">Save</button></div>`);
+  $('#mOk').onclick=async()=>{const v=parseFloat($('#mLim').value)||0;const mb=Math.round(v*($('#mUnit').value==='GB'?1024:1));await api('devLimit',{mac,mb});closeModal();loadDevices()};
+}
+async function forgetDev(mac){await api('forget',{mac});loadDevices()}
+
+/* ---------- forms ---------- */
+function toUnit(mb,inp,sel){if(!mb){$(inp).value='';return}if(mb%1024===0||mb>=1024){$(inp).value=+(mb/1024).toFixed(2);$(sel).value='GB'}else{$(inp).value=mb;$(sel).value='MB'}}
+function fromUnit(inp,sel){const v=parseFloat($(inp).value)||0;return Math.round(v*($(sel).value==='GB'?1024:1))}
+function fillForms(){
+  const st=S.settings;
+  if(!filled.limits){filled.limits=1;toUnit(st.dayLimitMB,'#dayLim','#dayUnit');toUnit(st.monthLimitMB,'#monLim','#monUnit');$('#cycDay').value=st.cycleDay;$('#warnPct').value=String(st.warnPct);setSeg('limAct',st.limitAction)}
+  if(!filled.auto){filled.auto=1;$('#onAt').value=st.onAt||'';$('#offAt').value=st.offAt||'';$('#idleOff').value=String(st.idleOffMin);$('#batOff').value=String(st.batteryOff);$('#bootOn').checked=!!st.bootOn;$('#notifyNew').checked=st.notifyNew!==false;$('#watch').checked=st.watch!==false}
+  const cfg=S.config||{},sys=cfg.src==='system';
+  if(!filled.cfg||filled.cfgSrc!==cfg.src){filled.cfg=1;filled.cfgSrc=cfg.src;$('#cSsid').value=cfg.ssid||'';$('#cPass').value=cfg.pass||'';$('#cSec').value=String(cfg.security==null?1:cfg.security);
+    if(sys){$('#cBand').value=String([1,2,3].includes(cfg.band)?cfg.band:(cfg.band&1?1:2));$('#cMax').value=String(cfg.maxClients||0);if(!$('#cMax').value)$('#cMax').value='0';$('#cHidden').value=cfg.hidden?'1':'0'}}
+  document.querySelectorAll('.sysOnly').forEach(e=>e.style.display=sys?'':'none');
+  $('#cfgNote').textContent=sys?'These are your phone\'s real hotspot settings.':S.access.shell?'Saved in the app and used when it turns the hotspot on (needs Android 11+ with Shizuku to change Android\'s own settings).':'Without Shizuku or root this is only used for the QR code.';
+  $('#limNote').textContent=S.access.shell?'With "Turn hotspot off", the app switches it off for you when a limit is reached.':'"Turn hotspot off" needs Shizuku or root. Without them you\'ll get a notification.';
+}
+async function saveLimits(){
+  const r=await api('saveSettings',{dayLimitMB:fromUnit('#dayLim','#dayUnit'),monthLimitMB:fromUnit('#monLim','#monUnit'),cycleDay:Math.max(1,Math.min(28,parseInt($('#cycDay').value)||1)),warnPct:parseInt($('#warnPct').value)||0,limitAction:segVal('limAct')||'notify'});
+  toast(r.error||'Limits saved');refresh();
+}
+async function saveAuto(){
+  const r=await api('saveSettings',{onAt:$('#onAt').value,offAt:$('#offAt').value,idleOffMin:parseInt($('#idleOff').value)||0,batteryOff:parseInt($('#batOff').value)||0,bootOn:$('#bootOn').checked,notifyNew:$('#notifyNew').checked,watch:$('#watch').checked});
+  toast(r.error||'Saved');refresh();
+}
+function togglePass(){const i=$('#cPass');i.type=i.type==='password'?'text':'password';$('#eye').textContent=i.type==='password'?'Show':'Hide'}
+async function saveConfig(){
+  const a={ssid:$('#cSsid').value,pass:$('#cPass').value,security:parseInt($('#cSec').value)};
+  if((S.config||{}).src==='system'){a.band=parseInt($('#cBand').value);a.maxClients=parseInt($('#cMax').value)||0;a.hidden=$('#cHidden').value==='1'}
+  const r=await api('saveConfig',a);
+  if(r.error){toast(r.error);return}
+  toast(r.msg||'Saved');filled.cfg=0;refresh();
+}
+async function setOffload(v){const r=await api('offload',{disabled:v});toast(r.error||r.msg||'Saved')}
+
+/* ---------- access ---------- */
+function accItem(ok,title,desc,btn){return `<div class="acc"><div class="ico ${ok?'ok':''}">${ok?'✓':'•'}</div><div class="grow"><b>${title}</b><div class="small muted">${desc}</div>${btn||''}</div></div>`}
+function renderAccess(){
+  const a=S.access,old=S.sdk<30;
+  let sh;
+  if(a.shizukuGranted)sh=accItem(true,'Shizuku',a.shizukuUid===0?'Connected with root rights.':'Connected (ADB rights). Hotspot on/off, device list'+(old?'':', blocking, settings')+' are unlocked.');
+  else if(a.shizukuRunning)sh=accItem(false,'Shizuku','Shizuku is running. Allow this app to use it.',`<button class="btn pri sm" style="margin-top:8px" onclick="reqShizuku()">Allow access</button>`);
+  else if(a.shizukuInstalled)sh=accItem(false,'Shizuku','Installed but not started.',`<ol><li>Open Shizuku.</li><li>Tap <b>Pairing</b> under "Start via Wireless debugging" and follow its steps (one time).</li><li>Tap <b>Start</b>, then come back here.</li></ol><button class="btn pri sm" style="margin-top:8px" onclick="api('openShizuku')">Open Shizuku</button>`);
+  else sh=accItem(false,'Shizuku (recommended, no root)','A free app that gives this app ADB rights, so it can control the hotspot.'+(old?' On Android 10 and older, blocking and changing settings still need root.':''),`<button class="btn pri sm" style="margin-top:8px" onclick="api('openShizuku')">Get Shizuku</button>`);
+  const rt=a.root?accItem(true,'Root','Root access granted. Per-device data and limits are unlocked.',`<button class="btn sm" style="margin-top:8px" onclick="setRoot(false)">Stop using root</button>`)
+    :accItem(false,'Root (optional)','Only if your phone is rooted. Adds per-device data counting and daily limits.',`<button class="btn sm" style="margin-top:8px" onclick="setRoot(true)">Use root</button>`);
+  const us=accItem(a.usage,'Usage access',a.usage?'Hotspot data comes from Android\'s own records.':'Lets the app read Android\'s exact hotspot data totals.',a.usage?'':`<button class="btn sm" style="margin-top:8px" onclick="grantUsage()">${a.shell?'Allow automatically':'Open settings'}</button>`);
+  const no=accItem(a.notif,'Notifications',a.notif?'On.':'Needed for limit and new-device alerts.',a.notif?'':`<button class="btn sm" style="margin-top:8px" onclick="api('notifPerm')">Turn on</button>`);
+  const bt=accItem(a.battery,'Battery optimization',a.battery?'The watcher won\'t be stopped by Android.':'Allow the app to run in the background so limits and schedules keep working.',a.battery?'':`<button class="btn sm" style="margin-top:8px" onclick="api('batteryOpt')">Allow</button>`);
+  $('#accList').innerHTML=sh+rt+us+no+bt;
+  $('#offloadCard').style.display=a.root?'block':'none';$('#offload').checked=!!S.offloadDisabled;
+  const f=[['See if hotspot is on',true],['Data used today / this month',true],['Limits & alerts',true],['Turn on/off from the app',a.shell],['See connected devices',a.shell],['Block devices',a.api||a.root],['Change name & password',a.api],['Max devices, band, hidden',a.api],['Per-device data & limits',a.root],['Quick Settings tile',true]];
+  $('#feat').innerHTML=f.map(([n,y])=>`<tr><td>${n}</td><td class="${y?'y':'n'}">${y?'Yes':'Needs access'}</td></tr>`).join('');
+  $('#about').textContent='Hotspot Manager 1.0 · '+S.model+' · Android '+S.android+(S.watch?' · watcher running':'');
+}
+async function reqShizuku(){const r=await api('requestShizuku');if(r.error)toast(r.error)}
+async function setRoot(on){toast(on?'Asking for root…':'Root off');const r=await api('enableRoot',{on});if(r.error)toast(r.error);else if(on)toast('Root connected');refresh()}
+async function grantUsage(){if(!S.access.shell){api('openUsageAccess');return}const r=await api('grantUsage');if(r.error){toast(r.error);api('openUsageAccess')}else toast('Usage access on');refresh()}
+
+/* ---------- QR ---------- */
+async function showQr(){
+  const c=S&&S.config||{};
+  if(!c.ssid){toast('Add the hotspot name and password in Setup first');go('setup');return}
+  const e=s=>String(s).replace(/([\\;,:"])/g,'\\$1');
+  const t=c.security===0?'nopass':c.security===3?'SAE':'WPA';
+  const text=`WIFI:T:${t};S:${e(c.ssid)};${t==='nopass'?'':'P:'+e(c.pass||'')+';'}${c.hidden?'H:true;':''};`;
+  const r=await api('qr',{text});if(r.error){toast(r.error);return}
+  sheet(`<h3>Scan to join</h3><div class="small muted">Point the other phone's camera at this code.</div><div class="qrbox"><canvas id="qrc"></canvas></div><div style="text-align:center"><b>${esc(c.ssid)}</b>${c.security!==0?`<div class="small muted">Password: <span style="font-family:monospace;color:var(--text)">${esc(c.pass)}</span></div>`:''}</div><div class="row" style="margin-top:16px"><button class="btn grow" onclick="closeModal()">Close</button><button class="btn pri grow" onclick="api('share',{text:${esc(JSON.stringify('Wi-Fi: '+c.ssid+(c.security!==0?'\nPassword: '+c.pass:'')))}})">Share text</button></div>`);
+  const cv=$('#qrc'),n=r.size,k=8;cv.width=cv.height=n*k;const g=cv.getContext('2d');g.fillStyle='#fff';g.fillRect(0,0,n*k,n*k);g.fillStyle='#000';
+  for(let y=0;y<n;y++)for(let x=0;x<n;x++)if(r.bits[y*n+x]==='1')g.fillRect(x*k,y*k,k,k);
+}
+
+/* ---------- modal ---------- */
+function sheet(h){$('#sheet').innerHTML=h;$('#modal').classList.add('on')}
+function closeModal(){$('#modal').classList.remove('on')}
+window.androidBack=()=>{if($('#modal').classList.contains('on')){closeModal();return true}if(tab!=='home'){go('home');return true}return false};
+window.onAccessChanged=()=>{filled.cfg=0;refresh();if(tab==='devices')loadDevices()};
+window.onResumeApp=()=>{refresh();if(tab==='devices')loadDevices();if(tab==='home')loadHistory()};
+
+refresh().then(loadHistory);
+setInterval(()=>{if(document.hidden)return;refresh();if(tab==='devices')loadDevices()},3000);
+setInterval(()=>{if(!document.hidden&&tab==='home')loadHistory()},60000);
+</script>
+</body>
+</html>
