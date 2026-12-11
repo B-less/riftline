@@ -8,6 +8,7 @@ extends RefCounted
 ##
 ## The kit grows with the Evo level:
 ##   1 trim and a side crystal, 3 armour plates, 4 crystal mag plates,
+##   all levels: a big working gyro core on the left of the receiver
 ##   5 the animal head, 6 ears / horns / wings / hood (these flex during Evo
 ##   reloads and inspects), 7 crown crystals, glowing core and tail blades.
 ##
@@ -83,9 +84,16 @@ static func build(gun: String, level: int, glb: Node3D, mag_node: Node3D = null,
 	var rec_back := T.z + 0.02
 	for sx in [-1.0, 1.0]:
 		var x: float = sx * (xw + 0.003)
+		if sx < 0.0:
+			continue   # the gyro core fills the left side
 		b.strip("trim", Vector3(x, T.y + 0.045, (rec_front + rec_back) * 0.5), rec_back - rec_front, 0.006, 0.003)
 		b.strip("trim", Vector3(x, T.y + 0.012, (rec_front + rec_back) * 0.5 + 0.01), rec_back - rec_front - 0.03, 0.004, 0.003)
-		b.crystal(Transform3D(Basis.from_euler(Vector3(0, deg_to_rad(sx * 90.0), 0)), Vector3(x + sx * 0.004, T.y + 0.03, T.z - 0.05)), 0.026, 0.007, 6, Vector3(sx, 0, 0))
+		if sx > 0.0:   # the gyro core takes this spot on the left side
+			b.crystal(Transform3D(Basis.from_euler(Vector3(0, deg_to_rad(sx * 90.0), 0)), Vector3(x + sx * 0.004, T.y + 0.03, T.z - 0.05)), 0.026, 0.007, 6, Vector3(sx, 0, 0))
+	# Gyro core on every Evo gun: a big working gyroscope on the left of the receiver.
+	var core_r := clampf((S.y - T.y) * 0.36, 0.02, 0.026)
+	var core_z := T.z - 0.058
+	_build_core(kit, animal, crystal_mat, kit_mats, Vector3(-xw - 0.002, T.y + 0.034, core_z), level, core_r)
 
 	# --- Level 3: armour plates & holographic kill counter -----------------
 	if level >= 3:
@@ -128,12 +136,11 @@ static func build(gun: String, level: int, glb: Node3D, mag_node: Node3D = null,
 		else:
 			kit.add_child(mag_piece)
 
-	# --- Level 5: the animal head on the muzzle + rotating energy core ---------
+	# --- Level 5: the animal head on the muzzle --------------------------------
 	var head_top := 0.04
 	if level >= 5:
 		var rise_max := (S.y - M.y) + 0.012
 		head_top = _head(b, animal, M, rise_max)
-		_build_core(kit, animal, crystal_mat, kit_mats, Vector3(-xw - 0.009, T.y + 0.032, T.z - 0.048), level)
 
 	# --- Level 6: ears / horns / wings / hood (flexing) ------------------------
 	if level >= 6:
@@ -144,7 +151,8 @@ static func build(gun: String, level: int, glb: Node3D, mag_node: Node3D = null,
 		var hl: float = float(HEADS[animal]["len"])
 		for sx in [-1.0, 1.0]:
 			b.crystal(Transform3D(Basis.from_euler(Vector3(deg_to_rad(-60.0), deg_to_rad(sx * 25.0), 0)), Vector3(sx * 0.012, M.y + head_top * 0.85, M.z + hl * 0.55)), 0.03, 0.005)
-			b.crystal(Transform3D(Basis.from_euler(Vector3(0, deg_to_rad(sx * 90.0), 0)), Vector3(sx * (xw + 0.009), T.y + 0.03, T.z - 0.05)), 0.04, 0.011, 6, Vector3(sx, 0, 0))
+			if sx > 0.0:
+				b.crystal(Transform3D(Basis.from_euler(Vector3(0, deg_to_rad(sx * 90.0), 0)), Vector3(sx * (xw + 0.009), T.y + 0.03, T.z - 0.05)), 0.04, 0.011, 6, Vector3(sx, 0, 0))
 		for i in 3:
 			var ang := -20.0 - i * 18.0
 			b.blade("trim", Transform3D(Basis.from_euler(Vector3(deg_to_rad(ang), 0, 0)), Vector3(0, T.y + 0.01 - i * 0.012, zb - 0.01)), 0.07 - i * 0.012, 0.016, 0.004, -0.25)
@@ -215,6 +223,14 @@ static func set_flare(kit: Node3D, amount: float) -> void:
 static func tick(kit: Node3D, delta: float, spin_rate: float, heat: float, streak: float) -> void:
 	if kit == null or not is_instance_valid(kit):
 		return
+	var gy: Array = kit.get_meta("gyro", [])
+	if gy.size() == 3 and is_instance_valid(gy[0]):
+		# Flywheel fast; gimbals slowly precess and nod.
+		(gy[2] as Node3D).rotate_y(delta * spin_rate * 7.0)
+		(gy[0] as Node3D).rotate_y(delta * spin_rate * 0.35)
+		var inner := gy[1] as Node3D
+		inner.set_meta("t", float(inner.get_meta("t", 0.0)) + delta * (0.6 + spin_rate * 0.25))
+		inner.rotation.x = deg_to_rad(70.0) + sin(float(inner.get_meta("t"))) * 0.6
 	var rings: Array = kit.get_meta("core_rings", [])
 	if rings.size() >= 1 and is_instance_valid(rings[0]):
 		(rings[0] as Node3D).rotate_z(delta * spin_rate)
@@ -337,7 +353,8 @@ static func _big_pieces(_b_static: _Builder, kit: Node3D, flex: Array, animal: S
 		"viper":
 			for sx in [-1.0, 1.0]:
 				# Hood: big fanned plates that open like a cobra's hood.
-				var hood := _side_node(kit, flex, Vector3(sx * (xw + 0.004), M.y + 0.004, lerpf(M.z, T.z, 0.62)), Vector3(0, 1, 0), sx * 32.0)
+				# Starts right behind the head and ends in front of the gyro core.
+				var hood := _side_node(kit, flex, Vector3(sx * (xw + 0.004), M.y + 0.004, lerpf(M.z, T.z, 0.34)), Vector3(0, 1, 0), sx * 32.0)
 				var hb := _Builder.new(STYLE[animal], crystal_mat, kit_mats)
 				var oval := PackedVector2Array()
 				for i in 20:
@@ -377,35 +394,162 @@ static func _big_pieces(_b_static: _Builder, kit: Node3D, flex: Array, animal: S
 	top_node.add_child(b.finish("Top"))
 
 
-## Rotating gyroscope energy core mounted on the side of the receiver (LV5+).
-static func _build_core(kit: Node3D, animal: String, crystal_mat: ShaderMaterial, kit_mats: Dictionary, pos: Vector3, level: int) -> void:
+## Gyro core: a big working gyroscope in a machined housing on the left side
+## of the receiver, on every Evo gun. A round window with a bolted bezel and a
+## glass cover; inside, an outer gimbal (turns on two pins top and bottom), an
+## inner gimbal (turns on two pins left and right) and a fast flywheel with a
+## caged energy orb at its hub. tick() spins it like a real gyroscope: the
+## flywheel fast, the gimbals slowly precessing; all faster while firing.
+## Higher levels add gold accents (LV5) and crystal points on the bezel (LV7).
+static func _build_core(kit: Node3D, animal: String, crystal_mat: ShaderMaterial, kit_mats: Dictionary, pos: Vector3, level: int, R: float) -> void:
 	var core := Node3D.new()
 	core.name = "EvoCore"
 	core.position = pos
-	core.rotation_degrees = Vector3(0.0, -90.0, 0.0)
+	core.rotation_degrees = Vector3(0.0, -90.0, 0.0)   # local +Z points out of the gun's left side
 	kit.add_child(core)
+	var acc := "trim" if level >= 5 else "silver"
+	var zc := R * 0.5            # gimbal centre, half sunk into the window
+	var zf := R * 1.0            # front face of the bezel
+	var up := Basis(Vector3.RIGHT, PI * 0.5)       # turns a Z-axis tube to the Y axis
+	var side := Basis(Vector3.UP, PI * 0.5)        # turns a Z-axis tube to the X axis
 
-	var r_outer := 0.019 if level >= 7 else 0.0155
-	var tilt_a := Node3D.new()
-	tilt_a.rotation_degrees = Vector3(18.0, 0.0, 0.0)
-	core.add_child(tilt_a)
-	var ba := _Builder.new(STYLE[animal], crystal_mat, kit_mats)
-	ba.ring("trim", Transform3D.IDENTITY, r_outer, 0.0032, 0.0022, 16)
-	ba.crystal(Transform3D(Basis.IDENTITY, Vector3(r_outer, 0.0, 0.0)), 0.008, 0.0024, 4)
-	ba.crystal(Transform3D(Basis.IDENTITY, Vector3(-r_outer, 0.0, 0.0)), 0.008, 0.0024, 4)
-	var ring_a := ba.finish("RingA")
-	tilt_a.add_child(ring_a)
+	# --- Housing: window well, bezel with bolts, glass, pivot pins ----------
+	var bf := _Builder.new(STYLE[animal], crystal_mat, kit_mats)
+	bf.tube("black", Transform3D(Basis.IDENTITY, Vector3(0, 0, zf * 0.5)), R * 1.2, zf, 24)
+	bf.ring("black", Transform3D(Basis.IDENTITY, Vector3(0, 0, zf)), R * 1.36, R * 0.34, R * 0.22, 24)
+	bf.ring(acc, Transform3D(Basis.IDENTITY, Vector3(0, 0, zf + R * 0.11)), R * 1.36, R * 0.12, R * 0.05, 24)
+	bf.ring("dark", Transform3D(Basis.IDENTITY, Vector3(0, 0, zf + R * 0.02)), R * 1.21, R * 0.06, R * 0.24, 24)
+	for k in 8:
+		var a := TAU * (float(k) + 0.5) / 8.0
+		bf.tube("silver", Transform3D(Basis.IDENTITY, Vector3(cos(a), sin(a), 0.0) * R * 1.47 + Vector3(0, 0, zf + R * 0.08)), R * 0.07, R * 0.12, 6)
+	# Energy glow inside the well: a crystal lip near the floor.
+	bf.ring("crystal", Transform3D(Basis.IDENTITY, Vector3(0, 0, R * 0.08)), R * 1.08, R * 0.16, R * 0.06, 24)
+	bf.ring("crystal", Transform3D(Basis.IDENTITY, Vector3(0, 0, R * 0.08)), R * 0.45, R * 0.1, R * 0.05, 16)
+	# Pivot pins for the outer gimbal (top and bottom of the well).
+	for sy in [-1.0, 1.0]:
+		bf.tube("silver", Transform3D(up, Vector3(0, sy * R * 1.06, zc)), R * 0.07, R * 0.26, 8)
+		bf.tube(acc, Transform3D(up, Vector3(0, sy * R * 1.17, zc)), R * 0.12, R * 0.06, 10)
+	if level >= 7:
+		for k in 4:
+			var a := TAU * (float(k) + 0.5) / 4.0
+			var d := Vector3(cos(a), sin(a), 0.0)
+			bf.crystal(Transform3D(Basis.looking_at(-d, Vector3(0, 0, 1)), d * R * 1.62 + Vector3(0, 0, zf)), R * 0.7, R * 0.16, 4)
+	core.add_child(bf.finish("CoreFrame"))
+	var glass := MeshInstance3D.new()
+	var gm := CylinderMesh.new()
+	gm.top_radius = R * 1.2
+	gm.bottom_radius = R * 1.2
+	gm.height = R * 0.02
+	gm.radial_segments = 24
+	gm.rings = 1
+	glass.mesh = gm
+	glass.rotation_degrees = Vector3(90, 0, 0)
+	glass.position = Vector3(0, 0, zf + R * 0.04)
+	var glm := StandardMaterial3D.new()
+	glm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	glm.albedo_color = Color(0.75, 0.85, 1.0, 0.1)
+	glm.metallic_specular = 1.0
+	glm.roughness = 0.05
+	glass.material_override = glm
+	glass.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	core.add_child(glass)
 
-	var tilt_b := Node3D.new()
-	tilt_b.rotation_degrees = Vector3(-18.0, 14.0, 0.0)
-	core.add_child(tilt_b)
-	var bb := _Builder.new(STYLE[animal], crystal_mat, kit_mats)
-	bb.ring("dark", Transform3D.IDENTITY, r_outer * 0.74, 0.0028, 0.002, 14)
-	bb.crystal(Transform3D(Basis.IDENTITY, Vector3(0.0, r_outer * 0.74, 0.0)), 0.007, 0.0022, 4)
-	var ring_b := bb.finish("RingB")
-	tilt_b.add_child(ring_b)
+	# --- Outer gimbal: spins on the vertical (Y) pins -------------------------
+	var outer := Node3D.new()
+	outer.name = "GimbalOuter"
+	outer.position = Vector3(0, 0, zc)
+	core.add_child(outer)
+	var bo := _Builder.new(STYLE[animal], crystal_mat, kit_mats)
+	bo.ring("dark", Transform3D.IDENTITY, R * 0.98, R * 0.14, R * 0.2, 24)
+	for sx in [-1.0, 1.0]:
+		bo.tube("silver", Transform3D(side, Vector3(sx * R * 0.86, 0, 0)), R * 0.06, R * 0.22, 8)   # pins for the inner gimbal
+		bo.tube(acc, Transform3D(side, Vector3(sx * R * 0.92, 0, 0)), R * 0.1, R * 0.07, 10)
+	for sy in [-1.0, 1.0]:
+		bo.tube(acc, Transform3D(up, Vector3(0, sy * R * 0.94, 0)), R * 0.1, R * 0.08, 10)
+	outer.add_child(bo.finish("Ring"))
 
-	kit.set_meta("core_rings", [ring_a, ring_b])
+	# --- Inner gimbal: spins on the horizontal (X) pins -----------------------
+	var inner := Node3D.new()
+	inner.name = "GimbalInner"
+	inner.rotation_degrees = Vector3(70, 0, 0)
+	outer.add_child(inner)
+	var bi := _Builder.new(STYLE[animal], crystal_mat, kit_mats)
+	bi.ring(acc, Transform3D.IDENTITY, R * 0.78, R * 0.12, R * 0.16, 22)
+	for sy in [-1.0, 1.0]:
+		bi.tube("silver", Transform3D(up, Vector3(0, sy * R * 0.66, 0)), R * 0.05, R * 0.2, 8)    # flywheel axle
+	inner.add_child(bi.finish("Ring"))
+
+	# --- Flywheel with the caged energy orb at its hub ---------------------------
+	var rotor := Node3D.new()
+	rotor.name = "Rotor"
+	inner.add_child(rotor)
+	var br := _Builder.new(STYLE[animal], crystal_mat, kit_mats)
+	# Flywheel: heavy rim and spokes in the X-Z plane, spinning around Y.
+	br.ring("black", Transform3D(up, Vector3.ZERO), R * 0.6, R * 0.16, R * 0.12, 22)
+	br.ring(acc, Transform3D(up, Vector3(0, R * 0.065, 0)), R * 0.6, R * 0.06, R * 0.02, 22)
+	for k in 6:
+		var a := TAU * float(k) / 6.0
+		var d := Vector3(cos(a), 0.0, sin(a))
+		br.tube("silver", Transform3D(Basis.looking_at(d, Vector3.UP), d * R * 0.42), R * 0.04, R * 0.3, 6)
+	# Cage around the orb: two crossed bands.
+	br.ring("silver", Transform3D.IDENTITY, R * 0.4, R * 0.05, R * 0.05, 16)
+	br.ring("silver", Transform3D(side, Vector3.ZERO), R * 0.4, R * 0.05, R * 0.05, 16)
+	rotor.add_child(br.finish("Flywheel"))
+	var orb := MeshInstance3D.new()
+	var om := SphereMesh.new()
+	om.radius = R * 0.34
+	om.height = R * 0.68
+	om.radial_segments = 16
+	om.rings = 8
+	orb.mesh = om
+	orb.material_override = crystal_mat
+	orb.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	rotor.add_child(orb)
+	var halo := MeshInstance3D.new()
+	var hm := SphereMesh.new()
+	hm.radius = R * 0.5
+	hm.height = R * 1.0
+	hm.radial_segments = 12
+	hm.rings = 6
+	halo.mesh = hm
+	var hmat := StandardMaterial3D.new()
+	hmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	hmat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	hmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	hmat.albedo_color = Color(_glow.r, _glow.g, _glow.b, 0.3)
+	hmat.rim_enabled = false
+	hmat.disable_receive_shadows = true
+	halo.material_override = hmat
+	halo.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	core.add_child(halo)
+	halo.position = Vector3(0, 0, zc)
+	# Glow on the floor of the well.
+	var floor_g := MeshInstance3D.new()
+	var fq := QuadMesh.new()
+	fq.size = Vector2(R * 2.3, R * 2.3)
+	floor_g.mesh = fq
+	var fmat := StandardMaterial3D.new()
+	fmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	fmat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	fmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	var gt := GradientTexture2D.new()
+	gt.fill = GradientTexture2D.FILL_RADIAL
+	gt.fill_from = Vector2(0.5, 0.5)
+	gt.fill_to = Vector2(1.0, 0.5)
+	var gg := Gradient.new()
+	gg.set_color(0, Color(_glow.r, _glow.g, _glow.b, 0.9))
+	gg.set_color(1, Color(_glow.r, _glow.g, _glow.b, 0.0))
+	gt.gradient = gg
+	gt.width = 64
+	gt.height = 64
+	fmat.albedo_texture = gt
+	floor_g.material_override = fmat
+	floor_g.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	floor_g.position = Vector3(0, 0, R * 0.06)
+	core.add_child(floor_g)
+
+	kit.set_meta("core_rings", [])
+	kit.set_meta("gyro", [outer, inner, rotor])
 
 
 ## Built-in holographic kill counter on the receiver left side (first-person viewmodel, LV3+).

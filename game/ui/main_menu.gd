@@ -70,6 +70,7 @@ var _preview_soldier: Node3D
 var _preview_cam: Camera3D
 var _preview_spirit: Node3D
 var _preview_sv: SubViewport
+var _preview_kit: Node3D   # Evo kit on the menu soldier (its gyro core spins)
 ## Weak GPUs (PowerVR GE8300 etc.): the world behind the menu is drawn ONCE
 ## into a small picture and the main 3D view is switched off while the menu
 ## is open. The orbiting live view cost ~250 ms a frame on the SM1 tablet.
@@ -844,7 +845,7 @@ func _rebuild_preview() -> void:
 		lm.next_pass = gm.material_overlay
 		gm.material_overlay = lm
 	if gm != null:
-		EvoKit.rebuild(primary, lv, gm.owner if gm.owner is Node3D else gm.get_parent())
+		_preview_kit = EvoKit.rebuild(primary, lv, gm.owner if gm.owner is Node3D else gm.get_parent())
 	if _preview_spirit != null:
 		_preview_spirit.queue_free()
 		_preview_spirit = null
@@ -981,6 +982,8 @@ func _refresh_rooms() -> void:
 func _process(delta: float) -> void:
 	if _preview_soldier != null and visible:
 		_preview_soldier.rotation.y += delta * 0.35
+	if _preview_kit != null and is_instance_valid(_preview_kit) and visible:
+		EvoKit.tick(_preview_kit, delta, 1.2, 0.0, 0.0)
 	if _preview_spirit != null and visible:
 		_preview_spirit.position.y = 1.15 + sin(Time.get_ticks_msec() * 0.0015) * 0.05
 	if _still_on and visible and _still_age < 3.0:
