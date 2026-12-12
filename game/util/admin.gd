@@ -3,7 +3,7 @@ extends RefCounted
 ## menu to turn admin on (type it again to turn it off). Admin:
 ## - unlocks everything (all Evo levels, Evo tokens, player level),
 ## - adds an ADMIN button in matches with cheats: god mode, infinite ammo,
-##   no reload, fast movement, no recoil, one-shot kills, kill all bots.
+##   no reload, fast movement, no recoil, one-shot kills, auto aim, kill all bots.
 ## Saved on this device only (user://admin.cfg).
 
 const CODE := "!admin"
@@ -18,6 +18,7 @@ static var no_reload := false
 static var speed := false
 static var no_recoil := false
 static var one_shot := false
+static var auto_aim := false
 
 
 static func _load() -> void:
@@ -33,6 +34,7 @@ static func _load() -> void:
 		speed = bool(cfg.get_value("admin", "speed", false))
 		no_recoil = bool(cfg.get_value("admin", "no_recoil", false))
 		one_shot = bool(cfg.get_value("admin", "one_shot", false))
+		auto_aim = bool(cfg.get_value("admin", "auto_aim", false))
 
 
 static func save() -> void:
@@ -44,6 +46,7 @@ static func save() -> void:
 	cfg.set_value("admin", "speed", speed)
 	cfg.set_value("admin", "no_recoil", no_recoil)
 	cfg.set_value("admin", "one_shot", one_shot)
+	cfg.set_value("admin", "auto_aim", auto_aim)
 	cfg.save(SAVE)
 
 
@@ -82,6 +85,7 @@ static func get_flag(name: String) -> bool:
 		"speed": return speed
 		"no_recoil": return no_recoil
 		"one_shot": return one_shot
+		"auto_aim": return auto_aim
 	return false
 
 
@@ -94,6 +98,7 @@ static func set_flag(name: String, on: bool) -> void:
 		"speed": speed = on
 		"no_recoil": no_recoil = on
 		"one_shot": one_shot = on
+		"auto_aim": auto_aim = on
 	save()
 
 
@@ -114,4 +119,6 @@ static func cheat(name: String) -> bool:
 			return no_recoil
 		"one_shot":
 			return one_shot
+		"auto_aim":
+			return auto_aim
 	return false

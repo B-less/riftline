@@ -26,7 +26,7 @@ func _ready() -> void:
 	v.add_child(t)
 	for c: Array in [["god", "God mode (no damage)"], ["infinite_ammo", "Infinite ammo"],
 			["no_reload", "No reload (mag never empties)"], ["speed", "Fast movement"],
-			["no_recoil", "No recoil"], ["one_shot", "One-shot kills"]]:
+			["no_recoil", "No recoil"], ["one_shot", "One-shot kills"], ["auto_aim", "Auto aim (locks onto heads)"]]:
 		var cb := CheckButton.new()
 		cb.text = String(c[1])
 		cb.custom_minimum_size = Vector2(330, 44)

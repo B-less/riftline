@@ -1122,6 +1122,56 @@ func _update_fire(delta: float) -> void:
 const Admin := preload("res://game/util/admin.gd")
 
 
+## Admin auto aim: turn the view onto the head of the nearest visible enemy
+## bot within a wide cone in front of you.
+func _auto_aim() -> void:
+	var from := camera.global_position
+	var fwd := -camera.global_basis.z
+	var best: Vector3 = Vector3.INF
+	var best_score := INF
+	var space := camera.get_world_3d().direct_space_state
+	for b in player.get_tree().get_nodes_in_group("rl_targets"):
+		if not is_instance_valid(b) or not (b as Node3D).is_visible_in_tree():
+			continue
+		# bots: alive and not on your side; LAN players: alive and not a teammate
+		if b.get("dead") != null:
+			if bool(b.get("dead")) or bool(b.get("is_mate")):
+				continue
+		elif int(b.get("health")) <= 0 or bool(b.call("is_friend")):
+			continue
+		var head: Vector3 = (b as Node3D).global_position + Vector3(0, 1.55, 0)
+		var sk := (b as Node).find_children("*", "Skeleton3D", true, false)
+		if not sk.is_empty():
+			var s3: Skeleton3D = sk[0]
+			var hb := s3.find_bone("Head")
+			if hb >= 0:
+				head = s3.global_transform * s3.get_bone_global_pose(hb).origin + Vector3(0, 0.08, 0)
+		var to := head - from
+		var dist := to.length()
+		if dist < 0.5 or dist > 250.0:
+			continue
+		var ang := rad_to_deg(fwd.angle_to(to / dist))
+		if ang > 40.0:
+			continue
+		var q := PhysicsRayQueryParameters3D.create(from, head)
+		q.exclude = [player.get_rid()]
+		var hit := space.intersect_ray(q)
+		if not hit.is_empty() and hit.get("collider") != b and not ((hit.get("collider") as Node).has_meta("hit_target") and (hit.get("collider") as Node).get_meta("hit_target") == b):
+			continue
+		var score := ang * 2.0 + dist * 0.05
+		if score < best_score:
+			best_score = score
+			best = head
+	if best == Vector3.INF:
+		return
+	var d := (best - from).normalized()
+	player.set("_yaw_deg", rad_to_deg(atan2(-d.x, -d.z)))
+	player.set("_pitch_deg", clampf(rad_to_deg(asin(d.y)), -84.0, 84.0))
+	player.call("_apply_look_rotation")
+	_last_yaw = player.get("_yaw_deg")
+	_last_pitch = player.get("_pitch_deg")
+
+
 func _fire(w: Dictionary) -> void:
 	var def: Dictionary = w["def"]
 	if not Admin.cheat("no_reload"):
@@ -1142,10 +1192,14 @@ func _fire(w: Dictionary) -> void:
 	if int(w.get("evo", 0)) >= 2:
 		_play_sound("evo_tail_" + _evo_animal(w), -9.0)
 
+	if Admin.cheat("auto_aim"):
+		_auto_aim()
 	# Hitscan with spread (shotguns fire several pellets)
 	var speed: float = Vector2(player.velocity.x, player.velocity.z).length()
 	var spread: float = lerpf(float(def["spread_hip"]), float(def["spread_ads"]), ads_w)
 	spread += speed * 0.12 * (1.0 - ads_w * 0.7) + air_w * 2.5
+	if Admin.cheat("auto_aim"):
+		spread = 0.0   # auto aim shots land where they're aimed (the head)
 	var from := camera.global_position
 	var range_m: float = def["range"]
 	var end_point := from - camera.global_basis.z * range_m

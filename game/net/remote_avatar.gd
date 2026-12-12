@@ -45,6 +45,7 @@ static func color_for(id: int) -> Color:
 
 
 func _ready() -> void:
+	add_to_group("rl_targets")   # admin auto aim
 	collision_layer = 1
 	collision_mask = 0
 	_body_col = CollisionShape3D.new()

@@ -61,6 +61,8 @@ var _nav_live: bool = false    # true once the baked navmesh is on the map
 
 
 func _ready() -> void:
+	add_to_group("rl_bots")
+	add_to_group("rl_targets")
 	_rng.randomize()
 	collision_layer = 1
 	collision_mask = 1

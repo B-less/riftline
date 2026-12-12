@@ -1,4 +1,5 @@
 extends Node
+const Admin := preload("res://game/util/admin.gd")
 const Prof := preload("res://game/util/prof.gd")
 ## Runs a game session.
 ##   PRACTICE - solo against hostile bots (health, deaths, respawns handled locally)
@@ -108,6 +109,9 @@ var _grenade_counter: int = 0
 var _restock_t: float = 0.0
 # Host-only state
 var _hp: Dictionary = {}
+var _god_srv: Dictionary = {}   # peer id -> admin god mode on (server side)
+var _god_sent := false
+var _god_sync_t := 0.0
 var _alive_srv: Dictionary = {}
 var _respawn_srv: Dictionary = {}
 var _last_dmg_srv: Dictionary = {}
@@ -944,7 +948,26 @@ func _add_feed(killer: String, victim: String, weapon: String, head: bool, evo_g
 	hud_event.emit("feed", {})
 
 
+## Admin god mode in LAN games: the server must know, since it applies damage.
+@rpc("any_peer", "call_remote", "reliable")
+func _net_admin_god(on: bool) -> void:
+	if mode == Mode.HOST:
+		_god_srv[multiplayer.get_remote_sender_id()] = on
+
+
+func _sync_admin_god(delta: float) -> void:
+	_god_sync_t -= delta
+	if _god_sync_t > 0.0 or not is_networked() or mode == Mode.HOST:
+		return
+	_god_sync_t = 1.0
+	var on := Admin.cheat("god")
+	if on != _god_sent:
+		_god_sent = on
+		_net_admin_god.rpc_id(1, on)
+
+
 func _process(delta: float) -> void:
+	_sync_admin_god(delta)
 	var _pt := Time.get_ticks_usec()
 	_process_body(delta)
 	Prof.add("match", Time.get_ticks_usec() - _pt)
@@ -1379,11 +1402,15 @@ func _server_apply_hit(attacker: int, victim: int, dmg: int, head: bool, weapon:
 		return
 	if attacker != victim and not bool(_alive_srv.get(attacker, false)):
 		return
-	dmg = clampi(dmg, 0, 200)
+	# Admin: god mode (the victim told us) and one-shot kills (huge damage).
+	if bool(_god_srv.get(victim, false)) or (victim == my_id() and Admin.cheat("god")):
+		return
+	var admin_shot := dmg >= 9999
+	dmg = clampi(dmg, 0, 200) if not admin_shot else 9999
 	if br != null and attacker != victim and _peer_team.get(attacker, -1) == _peer_team.get(victim, -2):
 		return
 	var absorb := 0
-	if br != null and weapon != "ZONE" and int(_armor_srv.get(victim, 0)) > 0:
+	if br != null and weapon != "ZONE" and int(_armor_srv.get(victim, 0)) > 0 and not admin_shot:
 		absorb = mini(int(_armor_srv[victim]), int(dmg * 0.55))
 		_armor_srv[victim] = int(_armor_srv[victim]) - absorb
 		dmg -= absorb
