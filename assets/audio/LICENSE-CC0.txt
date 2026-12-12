@@ -1,3 +1,20 @@
 Gunshot recordings: "The Free Firearm Sound Library" (OpenGameArt.org), CC0 1.0 Universal.
 https://opengameart.org/content/the-free-firearm-sound-library
 Single shots were cut, normalised and encoded to OGG for RIFTLINE.
+
+Every other sound effect in this folder is cut and mixed from CC0 (public
+domain) recordings by tools/make_sounds.py. Sources, all on OpenGameArt.org:
+- Gun reload sounds (SpringySpringo): opengameart.org/content/gun-reload-sounds
+- Handgun reload sound effect (zer0_sol): opengameart.org/content/handgun-reload-sound-effect
+- Gun reload sound effects (BMacZero): opengameart.org/content/gun-reload-sound-effects
+- Equipment clicks II (LFA): opengameart.org/content/equipment-clicks-ii
+- 50 RPG sound effects (Kenney): opengameart.org/content/50-rpg-sound-effects
+- Interface Sounds (Kenney): opengameart.org/content/interface-sounds
+- Footsteps (GboxMikeFozzy): opengameart.org/content/footsteps-0
+- Metal footsteps on concrete (Thimras): opengameart.org/content/metal-footsteps-on-concrete
+- Impact (qubodup): opengameart.org/content/impact
+- Metal Impact Sounds, Mechanical Sounds (BMacZero): opengameart.org/content/metal-impact-sounds, /mechanical-sounds
+- 25 CC0 bang / firework SFX (rubberduck): opengameart.org/content/25-cc0-bang-firework-sfx
+- grunts of male death and pain (thebardofblasphemy): opengameart.org/content/grunts-male-death-and-pain
+- 150 Combat Sound Effects (untamedpixels; CC0 compilation of Kenney, lentikula,
+  CoMiGo and Kronbits packs): opengameart.org/content/150-combat-sound-effects

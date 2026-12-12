@@ -460,6 +460,20 @@ func _build_library() -> void:
 		{"type": "sine", "start": 0.1, "attack": 0.1, "decay": 0.35, "gain": 0.18, "freq": 1568.0},
 		{"type": "noise", "attack": 0.15, "decay": 0.3, "gain": 0.12, "hp": 6000.0},
 	])
+	# Seraph reload: magazine dissolving (falling shimmer) and the new one
+	# forming (rising arpeggio of chimes into the choir on lock).
+	_lib["evo_seraph_dissolve"] = _synth(0.7, [
+		{"type": "sine", "decay": 0.25, "gain": 0.25, "freq": 2637.0, "freq_end": 1318.0},
+		{"type": "sine", "start": 0.05, "decay": 0.25, "gain": 0.2, "freq": 2093.0, "freq_end": 1046.0},
+		{"type": "noise", "attack": 0.02, "decay": 0.3, "gain": 0.18, "hp": 6000.0},
+	])
+	_lib["evo_seraph_rise"] = _synth(0.9, [
+		{"type": "sine", "decay": 0.18, "gain": 0.22, "freq": 784.0},
+		{"type": "sine", "start": 0.09, "decay": 0.18, "gain": 0.22, "freq": 988.0},
+		{"type": "sine", "start": 0.18, "decay": 0.2, "gain": 0.22, "freq": 1175.0},
+		{"type": "sine", "start": 0.27, "decay": 0.25, "gain": 0.24, "freq": 1568.0},
+		{"type": "noise", "attack": 0.3, "decay": 0.12, "gain": 0.14, "hp": 5000.0},
+	])
 	# Themed layers for every Evo gun (LV2+): a short tail on each shot, and
 	# reload sounds that replace the plain magazine clicks.
 	var themes := {
