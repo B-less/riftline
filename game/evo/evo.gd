@@ -39,6 +39,16 @@ const THEMES := {
 		"a": Color(1.0, 0.76, 0.3), "b": Color(1.0, 0.96, 0.84),
 		"trail": "ember", "tagline": "Molten gold light flows through pearl armour; angel wings breathe, and a halo crowns every kill.",
 	},
+	"zephyr": {
+		"name": "CYBER KITSUNE", "animal": "kitsune",
+		"a": Color(1.0, 0.45, 0.1), "b": Color(0.3, 0.95, 1.0),
+		"trail": "spark", "tagline": "Neon circuits race over pearl armour; nine glowing tails sway and fox-fire orbits the muzzle.",
+	},
+	"hornet": {
+		"name": "PLASMA REAPER", "animal": "reaper",
+		"a": Color(0.5, 1.0, 0.3), "b": Color(0.7, 0.3, 1.0),
+		"trail": "ember", "tagline": "Black steel breathing toxic plasma; a scythe blade unfolds and runes of light spin around the barrel.",
+	},
 	"sniper": {
 		"name": "FROST PHOENIX", "animal": "phoenix",
 		"a": Color(0.4, 0.85, 1.0), "b": Color(0.85, 0.65, 1.0),
@@ -49,13 +59,13 @@ const THEMES := {
 ## What each level adds (index = level).
 const PERKS := [
 	"",
-	"Glowing animated skin",
-	"Evo tracers and muzzle flash",
-	"Evo bullet impacts",
+	"Glowing animated skin and gyro core",
+	"Evo tracers, muzzle flash, themed shot sound, kill-feed emblem",
+	"Evo bullet impacts, kill + ammo counter on the gun, themed loot crate",
 	"Particles drift off the gun as you move",
-	"Kill effects and Evo kill banner",
+	"Magic reload, floating buddy, kill effects and Evo kill banner",
 	"Spirit animal appears on kills and inspects",
-	"MAX: full glow skin and special Evo inspect",
+	"MAX: full glow, holographic dome on kills, FINAL BLOW, special inspect",
 ]
 
 static var _loaded := false

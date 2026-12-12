@@ -87,6 +87,65 @@ static func evo_reload(p: Dictionary, empty: bool) -> Dictionary:
 	return clip(String(c["name"]), length, tracks, events)
 
 
+## Evo "magic" reload (every Evo gun, LV5+), same length as a normal reload:
+## 1. tilt and slide the old magazine off; it dissolves into gold feathers
+## 2. the gun turns to show its side while a new magazine forms out of
+##    gathering light above it
+## 3. it glides home by itself and locks with a holy burst; the wings beat
+## 4. a sharp snap of the charging handle, then settle.
+static func seraph_reload(p: Dictionary) -> Dictionary:
+	var lm: Vector3 = p["lh_to_mag"]
+	var lb: Vector3 = p["lh_to_bolt"]
+	var pull: Vector3 = p["bolt_pull"]
+	var top: bool = p.get("mag_top", false)
+	var mag_out := Vector3(0.0, 0.07, 0.17) if top else Vector3(0, -0.15, 0.03)
+	var form_at := Vector3(0.0, 0.05, 0.06) if top else Vector3(0, -0.09, 0.0)
+	var mag_entry := Vector3(0.0, 0.012, 0.022) if top else Vector3(0, -0.015, 0.002)
+	var show := Vector3(8, 28, -10)     # turn the gun's left side (core, wing) to the camera
+	var tracks := {}
+	tracks["root"] = [
+		k(0.0), k(0.2, Vector3(0.01, -0.012, 0.01), Vector3(8, -8, -22), "out"),
+		k(0.5, Vector3(0.012, -0.016, 0.012), Vector3(6, -10, -26)),
+		# bring the gun in toward the centre of the screen to show it off
+		k(0.72, Vector3(-0.045, 0.03, -0.01), show, "out"),
+		k(1.02, Vector3(-0.05, 0.036, -0.014), show + Vector3(2, 2, 0)),
+		k(1.36, Vector3(-0.03, 0.02, -0.01), show + Vector3(0, -6, 0), "in"),
+		# the slap drives the gun down a little
+		k(1.44, Vector3(0.0, -0.018, 0.0), Vector3(-6, 10, -6), "out"),
+		k(1.58, Vector3(0.0, -0.004, 0.0), Vector3(2, 6, -4), "out"),
+		# charging handle snap with a quick cant
+		k(1.7, Vector3(-0.006, 0.0, 0.006), Vector3(4, 14, 22)),
+		k(1.8, Vector3(-0.008, -0.004, 0.01), Vector3(2, 14, 26), "out"),
+		k(1.9, Vector3(-0.004, 0.0, 0.0), Vector3(-2, 6, 10), "out"),
+		k(2.2, Z),
+	]
+	tracks["mag"] = [
+		k(0.0), k(0.24), k(0.5, mag_out, Vector3(-10, 0, 0), "out"),
+		# hidden while it dissolves; reappears forming above the gun
+		k(0.55, form_at, Z), k(1.02, form_at, Z),
+		k(1.3, mag_entry, Z, "in"), k(1.42, Z, Z, "out"), k(2.2, Z),
+	]
+	tracks["lh"] = [
+		k(0.0), k(0.22, lm, Z, "out"), k(0.5, lm + mag_out, Vector3(-10, 0, 0), "out"),
+		# open palm rising over the gun while the light gathers
+		# the hand returns to the grip: the new magazine forms out of light and
+		# glides home by itself
+		k(0.78, Vector3(0, -0.01, 0.01), Vector3(-6, 0, 4), "out"), k(1.3, Z),
+		k(1.42, Vector3(0, -0.006, 0), Z, "out"), k(1.5, Z),
+		k(1.62, lb + Vector3(0, 0.01, -0.02), Z, "out"), k(1.7, lb),
+		k(1.8, lb + pull, Z, "out"), k(1.88, lb + Vector3(0, 0.01, -0.01)),
+		k(2.2, Z),
+	]
+	tracks["bolt"] = [k(0.0), k(1.7), k(1.8, pull, Z, "out"), k(1.85, Z, Z, "in"), k(2.2)]
+	var events: Array = [
+		[0.05, "cloth"], [0.12, "evo_kit_open"], [0.3, "mag_out"],
+		[0.52, "seraph_dissolve"], [0.62, "seraph_gather"], [0.98, "seraph_form"],
+		[1.42, "mag_in"], [1.42, "ammo_refill"], [1.44, "seraph_lock"],
+		[1.79, "bolt_back"], [1.85, "bolt_fwd"], [1.9, "evo_kit_close"], [2.0, "cloth"],
+	]
+	return clip("reload_tac", 2.2, tracks, events)
+
+
 static func _reload(p: Dictionary, empty: bool) -> Dictionary:
 	var lm: Vector3 = p["lh_to_mag"]
 	var lb: Vector3 = p["lh_to_bolt"]

@@ -6,7 +6,7 @@ extends RefCounted
 ## optic: red_dot | scope | irons
 ## action: auto | semi | pump | bolt
 
-const PRIMARIES := ["ar", "ak", "smg", "px90", "vx5", "pump", "ks12", "sniper", "dmr"]
+const PRIMARIES := ["ar", "ak", "zephyr", "smg", "px90", "hornet", "vx5", "pump", "ks12", "sniper", "dmr"]
 
 const GUNS := {
 	"ar": {
@@ -37,6 +37,20 @@ const GUNS := {
 		"recoil_yaw": [0.1, -0.12, 0.08, -0.06, 0.12, -0.1, 0.06, -0.04],
 		"ads_time": 0.17, "sound": "shot_smg", "tracer_every": 4, "tac_time": 2.0, "empty_time": 2.5,
 		"mag_top": true,
+	},
+	"zephyr": {
+		"name": "ZR-9 ZEPHYR", "model": "Evo_Rifle", "class": "rifle", "optic": "red_dot", "action": "auto",
+		"rpm": 720.0, "damage": 26, "head_mult": 1.9, "mag": 30, "reserve": 150, "range": 160.0,
+		"spread_hip": 2.2, "spread_ads": 0.18, "recoil_pitch": 0.48, "kick_z": 0.03, "kick_rot": 3.0,
+		"recoil_yaw": [0.12, -0.15, 0.1, -0.08, 0.15, -0.12, 0.08, -0.05],
+		"ads_time": 0.21, "sound": "shot_ar", "tracer_every": 3, "tac_time": 2.1, "empty_time": 2.6,
+	},
+	"hornet": {
+		"name": "HX-4 HORNET", "model": "Evo_SMG", "class": "smg", "optic": "red_dot", "action": "auto",
+		"rpm": 880.0, "damage": 21, "head_mult": 1.8, "mag": 36, "reserve": 180, "range": 90.0,
+		"spread_hip": 2.5, "spread_ads": 0.3, "recoil_pitch": 0.32, "kick_z": 0.024, "kick_rot": 2.2,
+		"recoil_yaw": [0.1, -0.12, 0.08, -0.06, 0.12, -0.1, 0.06, -0.04],
+		"ads_time": 0.17, "sound": "shot_smg", "tracer_every": 4, "tac_time": 1.9, "empty_time": 2.4,
 	},
 	"vx5": {
 		"name": "VX-5 STINGER", "model": "SMG_Compact_East", "class": "smg", "optic": "red_dot", "action": "auto",

@@ -217,6 +217,8 @@ func _apply_materials(mi: MeshInstance3D) -> void:
 	# furniture) so camos and lighting match the rest of the game.
 	for s in mi.mesh.get_surface_count():
 		var src := mi.mesh.surface_get_material(s)
+		if src is BaseMaterial3D and (src as BaseMaterial3D).albedo_texture != null:
+			continue   # textured models (sci-fi guns) keep their own look
 		var key := "polymer"
 		if src is BaseMaterial3D:
 			var c: Color = (src as BaseMaterial3D).albedo_color

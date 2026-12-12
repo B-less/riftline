@@ -4,7 +4,7 @@ shader_type spatial;
 // recessed panel seams, and theme-specific metallic scales/chevrons.
 render_mode blend_mix, depth_draw_never, cull_back, specular_schlick_ggx;
 
-uniform float style = 0.0;      // 0 wolf, 1 dragon, 2 viper, 3 phoenix, 4 imperial seraph
+uniform float style = 0.0;      // 0 wolf, 1 dragon, 2 viper, 3 phoenix, 4 imperial seraph, 5 cyber kitsune, 6 plasma reaper
 uniform float coverage = 1.0;   // 0..1 how much of the gun is repainted
 uniform float gun_len = 0.8;
 uniform float z_front = -0.4;
@@ -52,7 +52,8 @@ void fragment() {
 	float rough = 0.28;
 	float gold = 0.0;
 	vec3 accent = vec3(0.3, 0.7, 1.0);
-	float holy = 0.0;   // glowing molten-gold veins (Imperial Seraph)
+	float holy = 0.0;   // glowing lines (Seraph gold, Kitsune neon, Reaper plasma)
+	vec3 holy_col = vec3(1.0, 0.74, 0.3);
 
 	if (style < 0.5) {
 		// Thunder Wolf: satin pearl-ceramic upper, dark forged carbon lower, brushed gold inlays.
@@ -99,7 +100,7 @@ void fragment() {
 		metal = mix(0.28, 0.65, grad);
 		rough = mix(0.26, 0.18, grad);
 		accent = vec3(0.45, 0.88, 1.0);
-	} else {
+	} else if (style < 4.5) {
 		// Imperial Seraph: glazed pearl armour with molten gold light flowing
 		// through it, and polished black underneath (day and night).
 		float lower = 1.0 - smoothstep(-0.05, -0.035, h);
@@ -118,6 +119,41 @@ void fragment() {
 		metal = mix(0.1, 0.85, lower);
 		rough = mix(0.18, 0.14, lower);
 		accent = vec3(1.0, 0.8, 0.35);
+	} else if (style < 5.5) {
+		// Cyber Kitsune: pearl shell over matte black, with neon circuit
+		// traces that light up in pulses racing toward the muzzle.
+		float lower = 1.0 - smoothstep(-0.045, -0.03, h);
+		col = mix(vec3(0.93, 0.94, 0.96) * mix(0.97, 1.03, brush), vec3(0.05, 0.05, 0.06) * carbon, lower);
+		vec2 g = vec2(along * 20.0, h * 26.0);
+		vec2 cell = floor(g);
+		float rnd = fract(sin(dot(cell, vec2(12.9898, 78.233))) * 43758.5453);
+		vec2 fg = fract(g);
+		float trace = rnd > 0.5 ? 1.0 - smoothstep(0.02, 0.05, abs(fg.y - 0.5)) : 1.0 - smoothstep(0.02, 0.05, abs(fg.x - 0.5));
+		trace *= step(0.55, rnd);
+		float pad = 1.0 - smoothstep(0.12, 0.2, length(fg - 0.5));
+		trace = max(trace, pad * step(0.85, rnd));
+		float run = smoothstep(0.7, 1.0, sin(along * 18.0 - TIME * 6.0 + h * 10.0) * 0.5 + 0.5);
+		holy = trace * (0.35 + 0.65 * run);
+		holy_col = mix(vec3(1.0, 0.45, 0.1), vec3(0.3, 0.95, 1.0), lower);
+		col = mix(col, holy_col, trace * 0.8);
+		metal = mix(0.15, 0.6, lower);
+		rough = mix(0.22, 0.4, lower);
+		accent = vec3(1.0, 0.5, 0.15);
+	} else {
+		// Plasma Reaper: black gunmetal with plasma veins that breathe, and a
+		// bright scan band sweeping down the gun.
+		col = vec3(0.05, 0.05, 0.055) * carbon * mix(0.9, 1.1, brush);
+		float v1 = abs(fract(along * 9.0 + sin(h * 45.0 + along * 7.0) * 0.35) - 0.5);
+		float v2 = abs(fract(h * 30.0 + sin(along * 21.0) * 0.4) - 0.5);
+		float vein = max(1.0 - smoothstep(0.012, 0.035, v1), (1.0 - smoothstep(0.01, 0.03, v2)) * 0.6);
+		float breathe = 0.5 + 0.5 * sin(TIME * 1.6);
+		float scan = 1.0 - smoothstep(0.0, 0.03, abs(fract(along * 0.6 - TIME * 0.35) - 0.5));
+		holy = vein * (0.2 + 0.35 * breathe) + scan * 0.35;
+		holy_col = mix(vec3(0.5, 1.0, 0.3), vec3(0.7, 0.3, 1.0), smoothstep(-0.05, 0.05, h));
+		col = mix(col, holy_col * 0.4, vein * 0.35);
+		metal = 0.9;
+		rough = 0.25;
+		accent = vec3(0.55, 1.0, 0.35);
 	}
 
 	vec3 gold_c = vec3(1.0, 0.8, 0.36) * mix(0.9, 1.1, brush);
@@ -141,6 +177,6 @@ void fragment() {
 	ROUGHNESS = rough;
 	EMISSION = mix(env * (0.04 + 0.42 * fres), env * col, metal) * mix(0.32, 0.62, metal)
 		+ accent * (muzzle_heat * 0.55 + streak * fres * 0.35)
-		+ vec3(1.0, 0.74, 0.3) * holy * (0.9 + streak * 0.6);
+		+ holy_col * holy * (0.9 + streak * 0.6);
 	ALPHA = clamp(coverage, 0.0, 1.0);
 }

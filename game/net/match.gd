@@ -886,7 +886,12 @@ func on_bot_killed(bot: Node, head: bool) -> void:
 	_add_feed("YOU", String(bot.get("bot_name")), String(weapons.call("short_name")), head, gid if evo_lv >= 2 else "")
 	if evo_lv >= 3 and pickups != null and bot is Node3D:
 		pickups.call("add_evo_crate", (bot as Node3D).global_position, gid)
+	var was_over := _match_over
 	_check_ffa_win("YOU", kills)
+	if _match_over and not was_over and evo_lv >= 7 and bot is Node3D:
+		var efx = weapons.get("evo_fx")
+		if efx != null:
+			efx.call("final_blow", (bot as Node3D).global_position + Vector3(0, 1.0, 0), gid)
 	_br_check()
 
 

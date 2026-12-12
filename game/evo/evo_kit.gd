@@ -21,7 +21,7 @@ const Evo := preload("res://game/evo/evo.gd")
 const CRYSTAL := preload("res://game/evo/evo_crystal.gdshader")
 const RETICLE := preload("res://game/evo/evo_reticle.gdshader")
 const LAVA := preload("res://game/evo/lava_skin.gdshader")
-const RETICLE_STYLE := {"wolf": 0.0, "dragon": 1.0, "viper": 2.0, "phoenix": 3.0, "lava": 4.0, "seraph": 3.0}
+const RETICLE_STYLE := {"wolf": 0.0, "dragon": 1.0, "viper": 2.0, "phoenix": 3.0, "lava": 4.0, "seraph": 3.0, "kitsune": 0.0, "reaper": 2.0}
 
 const STYLE := {
 	"wolf": {"trim": "gold", "plate": "white", "dark": "silver"},
@@ -29,6 +29,8 @@ const STYLE := {
 	"viper": {"trim": "silver", "plate": "emerald", "dark": "black"},
 	"phoenix": {"trim": "gold", "plate": "pearl", "dark": "ice"},
 	"seraph": {"trim": "gold", "plate": "pearl", "dark": "black"},
+	"kitsune": {"trim": "silver", "plate": "pearl", "dark": "black"},
+	"reaper": {"trim": "silver", "plate": "black", "dark": "black"},
 	"lava": {"trim": "black", "plate": "black", "dark": "black"},
 }
 
@@ -41,6 +43,12 @@ const HEADS := {
 		0.15, -0.028, 0.125, -0.04, 0.1, -0.03, 0.075, -0.038, 0.05, -0.028, 0.025, -0.032, 0.0, -0.016]},
 	"viper": {"len": 0.11, "pts": [0.0, 0.01, 0.03, 0.02, 0.07, 0.028, 0.11, 0.024,
 		0.11, -0.02, 0.06, -0.023, 0.02, -0.016, 0.0, -0.012]},
+	# Kitsune: a slim pointed fox snout.
+	"kitsune": {"len": 0.12, "pts": [0.0, 0.006, 0.03, 0.012, 0.07, 0.022, 0.12, 0.032,
+		0.12, -0.026, 0.08, -0.02, 0.035, -0.012, 0.0, -0.006]},
+	# Reaper: a blunt skull, wide at the brow.
+	"reaper": {"len": 0.1, "pts": [0.0, 0.012, 0.02, 0.026, 0.06, 0.036, 0.1, 0.034,
+		0.1, -0.03, 0.06, -0.034, 0.025, -0.02, 0.0, -0.012]},
 	# Seraph: no beast head, a sleek pearl shroud that tapers to the muzzle.
 	"seraph": {"len": 0.13, "pts": [0.0, 0.008, 0.03, 0.015, 0.07, 0.023, 0.13, 0.03,
 		0.13, -0.024, 0.07, -0.02, 0.0, -0.01]},
@@ -173,6 +181,42 @@ static func build(gun: String, level: int, glb: Node3D, mag_node: Node3D = null,
 	# --- Level 7: crown crystals, glowing core, tail blades --------------------
 	if level >= 7:
 		var hl: float = float(HEADS[animal]["len"])
+		if animal == "kitsune":
+			# Three fox-fire orbs circling the muzzle.
+			var orbit := Node3D.new()
+			orbit.position = Vector3(0, M.y, M.z + hl * 0.3)
+			kit.add_child(orbit)
+			for i in 3:
+				var orb := MeshInstance3D.new()
+				var sm := SphereMesh.new()
+				sm.radius = 0.014
+				sm.height = 0.028
+				sm.radial_segments = 10
+				sm.rings = 5
+				orb.mesh = sm
+				orb.material_override = crystal_mat
+				orb.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				var ang := TAU * float(i) / 3.0
+				orb.position = Vector3(cos(ang), sin(ang), 0.0) * 0.065
+				orbit.add_child(orb)
+			kit.set_meta("orbit", orbit)
+		if animal == "reaper":
+			# Two rings of glowing runes spinning in opposite directions around
+			# the barrel.
+			for r in 2:
+				var rb := _Builder.new(STYLE[animal], crystal_mat, kit_mats)
+				var rad := 0.045 + r * 0.014
+				var n := 12 + r * 4
+				for k in n:
+					var ang := TAU * float(k) / float(n)
+					var d := Vector3(cos(ang), sin(ang), 0.0)
+					rb.box("crystal" if k % 2 == 0 else "trim", Transform3D(Basis(Vector3(0, 0, 1), ang), d * rad), Vector3(0.006, 0.014 if k % 2 == 0 else 0.006, 0.004))
+				var ring := rb.finish("Runes%d" % r)
+				ring.position = Vector3(0, M.y, M.z - 0.015 + r * 0.035)
+				kit.add_child(ring)
+				var rr: Array = kit.get_meta("rune_rings", [])
+				rr.append([ring, 1.0 if r == 0 else -1.4])
+				kit.set_meta("rune_rings", rr)
 		if animal == "seraph":
 			# A spiked golden halo floats above the muzzle and slowly turns
 			# (folds away when aiming, like the other tall pieces).
@@ -210,6 +254,67 @@ static func build(gun: String, level: int, glb: Node3D, mag_node: Node3D = null,
 	kit.set_meta("flex", flex)
 	glb.add_child(kit)
 	return kit
+
+
+## Floating Evo buddy: a glowing crystal heart inside a spinning ring, with
+## the skin's own mark (wings, ears, horns, tails or fangs) on either side.
+static func make_buddy(gun: String) -> Node3D:
+	var th := Evo.theme(gun)
+	var root := Node3D.new()
+	root.name = "EvoBuddy"
+	if th.is_empty():
+		return root
+	var animal := String(th["animal"])
+	var crystal_mat := _crystal_mat(th["a"])
+	var kmats := _all_mats(th["a"], true)
+	var b := _Builder.new(STYLE.get(animal, STYLE["wolf"]), crystal_mat, kmats)
+	b.crystal(Transform3D(Basis(Vector3.RIGHT, -PI * 0.5), Vector3(0, -0.012, 0)), 0.028, 0.011, 6)
+	b.crystal(Transform3D(Basis(Vector3.RIGHT, PI * 0.5), Vector3(0, 0.012, 0)), 0.024, 0.011, 6)
+	for sx in [-1.0, 1.0]:
+		var side := Basis(Vector3.UP, sx * PI * 0.5)
+		match animal:
+			"seraph", "phoenix":
+				for i in 3:
+					b.blade("plate" if i > 0 else "trim", Transform3D(side * Basis(Vector3.RIGHT, deg_to_rad(-20.0 - i * 22.0)), Vector3(sx * 0.008, 0.004, 0)), 0.04 - i * 0.006, 0.01, 0.002, 0.25)
+			"kitsune", "wolf":
+				b.blade("plate", Transform3D(Basis.from_euler(Vector3(deg_to_rad(-80.0), deg_to_rad(sx * 25.0), 0)), Vector3(sx * 0.008, 0.016, 0)), 0.022, 0.012, 0.003, 0.0)
+			"dragon", "reaper":
+				b.blade("trim", Transform3D(Basis.from_euler(Vector3(deg_to_rad(-45.0), deg_to_rad(sx * 35.0), 0)), Vector3(sx * 0.008, 0.014, 0)), 0.03, 0.008, 0.003, -0.4)
+			_:
+				b.blade("dark", Transform3D(Basis.from_euler(Vector3(deg_to_rad(-120.0), deg_to_rad(sx * 30.0), 0)), Vector3(sx * 0.006, -0.008, 0)), 0.025, 0.006, 0.003, 0.3)
+	root.add_child(b.finish("Body"))
+	var rb := _Builder.new(STYLE.get(animal, STYLE["wolf"]), crystal_mat, kmats)
+	rb.ring("trim", Transform3D(Basis(Vector3.RIGHT, PI * 0.5), Vector3.ZERO), 0.026, 0.004, 0.003, 20)
+	rb.ring("crystal", Transform3D(Basis(Vector3.RIGHT, PI * 0.5), Vector3.ZERO), 0.021, 0.002, 0.002, 20)
+	var ring := rb.finish("Ring")
+	ring.rotation_degrees = Vector3(20, 0, 15)
+	root.add_child(ring)
+	root.set_meta("ring", ring)
+	root.set_meta("crystal", crystal_mat)
+	# a faint trail of motes
+	var tr := CPUParticles3D.new()
+	tr.amount = 10
+	tr.lifetime = 0.9
+	tr.local_coords = false
+	tr.gravity = Vector3(0, 0.15, 0)
+	tr.initial_velocity_min = 0.0
+	tr.initial_velocity_max = 0.03
+	tr.scale_amount_min = 0.6
+	var EvoFxS = load("res://game/evo/evo_fx.gd")
+	tr.mesh = EvoFxS._quad(0.006, EvoFxS.glow_material())
+	tr.color = (th["a"] as Color).lerp(Color.WHITE, 0.3)
+	root.add_child(tr)
+	return root
+
+
+static func tick_buddy(buddy: Node3D, delta: float, surge: float) -> void:
+	if buddy == null or not buddy.has_meta("ring"):
+		return
+	var ring: Node3D = buddy.get_meta("ring")
+	ring.rotate_object_local(Vector3(0, 1, 0), delta * (2.0 + surge * 8.0))
+	var cm: ShaderMaterial = buddy.get_meta("crystal")
+	if cm != null:
+		cm.set_shader_parameter("flare", surge)
 
 
 ## Removes any old kit from `glb` (and `mag_node`) and builds the one for `level`.
@@ -262,6 +367,20 @@ static func set_flare(kit: Node3D, amount: float) -> void:
 static func tick(kit: Node3D, delta: float, spin_rate: float, heat: float, streak: float) -> void:
 	if kit == null or not is_instance_valid(kit):
 		return
+	var tt := float(kit.get_meta("anim_t", 0.0)) + delta
+	kit.set_meta("anim_t", tt)
+	for e: Array in kit.get_meta("tails", []):
+		if is_instance_valid(e[0]):
+			var ph: float = e[1]
+			(e[0] as Node3D).rotation_degrees = Vector3(sin(tt * 1.7 + ph) * 9.0, float(e[2]) + sin(tt * 1.3 + ph * 1.3) * 7.0, sin(tt * 2.1 + ph) * 5.0)
+	var orb_n: Node3D = kit.get_meta("orbit") if kit.has_meta("orbit") else null
+	if orb_n != null and is_instance_valid(orb_n):
+		orb_n.rotate_object_local(Vector3(0, 0, 1), delta * (2.0 + spin_rate * 0.6))
+		for c in orb_n.get_children():
+			(c as Node3D).scale = Vector3.ONE * (0.85 + 0.3 * sin(tt * 6.0 + c.get_index() * 2.1))
+	for e: Array in kit.get_meta("rune_rings", []):
+		if is_instance_valid(e[0]):
+			(e[0] as Node3D).rotate_object_local(Vector3(0, 0, 1), delta * float(e[1]) * (0.8 + spin_rate * 0.5))
 	var br: Array = kit.get_meta("breathe", [])
 	if not br.is_empty():
 		var bt := float(kit.get_meta("breathe_t", 0.0)) + delta
@@ -410,6 +529,66 @@ static func _big_pieces(_b_static: _Builder, kit: Node3D, flex: Array, animal: S
 					wb.blade(key, Transform3D(Basis.from_euler(Vector3(deg_to_rad(-35.0 + i * 14.0), deg_to_rad(sx * 14.0), deg_to_rad(sx * -10.0))), Vector3(0, 0, i * 0.004)), 0.15 - i * 0.022, 0.024 - i * 0.003, 0.004, 0.3)
 				wb.crystal(Transform3D(Basis.from_euler(Vector3(0, deg_to_rad(sx * 90.0), 0)), Vector3(sx * 0.004, 0.0, 0.0)), 0.026, 0.008)
 				wing.add_child(wb.finish("Wing"))
+		"kitsune":
+			# Nine glowing fox tails fanned out behind the stock. Each one sways
+			# on its own (tick) and they flare wide on reloads and inspects.
+			var tails: Array = []
+			var an: Dictionary = kit.get_meta("anchors", {})
+			var st: Vector3 = an.get("Evo_Stock", Vector3(0, T.y + 0.05, zb - 0.03))
+			for i in 5:
+				var u := float(i) / 4.0
+				var fan := lerpf(-75.0, 75.0, u)
+				var root := Vector3(0, st.y + 0.01, st.z + 0.02)
+				var tail := _side_node(kit, flex, root, Vector3(0, 1, 0), fan * 0.35)
+				tail.get_parent().rotation_degrees.y = fan
+				# A plump tail: a chain of tapered pearl segments curling up and
+				# back, a black band, and a glowing fox-fire tip.
+				var seg_mat: Material = mat("pearl")
+				var p := Vector3.ZERO
+				var dir := Vector3(0, 0.15, 1).normalized()
+				for j in 14:
+					var t := float(j) / 13.0
+					var seg := MeshInstance3D.new()
+					var sm := SphereMesh.new()
+					var r := (0.014 + 0.016 * sin(t * PI * 0.8)) * (1.0 - t * 0.35)
+					sm.radius = r
+					sm.height = r * 2.0
+					sm.radial_segments = 10
+					sm.rings = 5
+					seg.mesh = sm
+					seg.material_override = crystal_mat if j >= 11 else seg_mat
+					seg.scale = Vector3(1.0, 1.0, 1.9)
+					seg.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+					seg.position = p
+					seg.basis = Basis.looking_at(-dir, Vector3.UP) * Basis.from_scale(Vector3(1.0, 1.0, 1.9))
+					tail.add_child(seg)
+					p += dir * r * 1.5
+					dir = (Basis(Vector3.RIGHT, deg_to_rad(-7.5)) * dir).normalized()
+				if kit.get_meta("first_person", false):
+					tail.get_parent().scale = Vector3.ONE * 0.32   # right beside the camera
+				tails.append([tail.get_parent(), float(i) * 0.7, fan])
+			kit.set_meta("tails", tails)
+			for sx in [-1.0, 1.0]:
+				# tall pointed ears
+				b.blade("plate", Transform3D(Basis.from_euler(Vector3(deg_to_rad(-75.0), deg_to_rad(sx * 18.0), 0)), Vector3(sx * 0.012, M.y + head_top * 0.9, M.z + 0.085)), 0.045, 0.02, 0.004, 0.05)
+				b.blade("crystal", Transform3D(Basis.from_euler(Vector3(deg_to_rad(-75.0), deg_to_rad(sx * 18.0), 0)), Vector3(sx * 0.0135, M.y + head_top * 0.9 + 0.002, M.z + 0.086)), 0.035, 0.01, 0.004, 0.05)
+		"reaper":
+			# A scythe blade folded under the barrel that swings down on reloads
+			# and inspects, and spectral rib blades along both sides.
+			var an2: Dictionary = kit.get_meta("anchors", {})
+			var pl: Vector3 = an2.get("Evo_Plates", Vector3(0, M.y - 0.02, lerpf(M.z, T.z, 0.5)))
+			var hinge := _side_node(kit, flex, Vector3(0, pl.y - 0.04, pl.z + 0.06), Vector3(1, 0, 0), 55.0)
+			var sb := _Builder.new(STYLE[animal], crystal_mat, kit_mats)
+			sb.blade("trim", Transform3D(Basis(Vector3.RIGHT, deg_to_rad(170.0)), Vector3.ZERO), 0.27, 0.045, 0.004, -0.5)
+			sb.blade("crystal", Transform3D(Basis(Vector3.RIGHT, deg_to_rad(170.0)), Vector3(0, -0.005, 0.0)), 0.25, 0.012, 0.005, -0.5)
+			sb.blade("dark", Transform3D(Basis(Vector3.RIGHT, deg_to_rad(-10.0)), Vector3(0, 0, -0.004)), 0.05, 0.016, 0.006, 0.0)
+			hinge.add_child(sb.finish("Scythe"))
+			for sx in [-1.0, 1.0]:
+				for i in 4:
+					var z := pl.z + 0.07 - i * 0.03
+					b.blade("dark", Transform3D(Basis.from_euler(Vector3(deg_to_rad(-200.0), deg_to_rad(sx * 70.0), 0)), Vector3(sx * (xw + 0.004), pl.y + 0.03, z)), 0.06 - i * 0.008, 0.01, 0.003, 0.35)
+				# horns on the skull
+				b.blade("trim", Transform3D(Basis.from_euler(Vector3(deg_to_rad(-40.0), deg_to_rad(sx * 30.0), 0)), Vector3(sx * 0.014, M.y + head_top * 0.9, M.z + 0.07)), 0.05, 0.012, 0.004, -0.4)
 		"seraph":
 			# Angel wings rising from the rear of the gun: pearl primaries, gold
 			# coverts and a black leading edge. They breathe slowly all the time
@@ -423,7 +602,7 @@ static func _big_pieces(_b_static: _Builder, kit: Node3D, flex: Array, animal: S
 				if kit.get_meta("first_person", false):
 					# First person: the wings sit right beside the camera, so
 					# they are smaller and lean further out.
-					wing.get_parent().scale = Vector3.ONE * 0.55
+					wing.get_parent().scale = Vector3.ONE * 0.42
 				breathe.append([wing.get_parent(), sx])
 				var wb := _Builder.new(STYLE[animal], crystal_mat, kit_mats)
 				var tilt := Basis(Vector3.UP, deg_to_rad(sx * 10.0))
@@ -677,6 +856,16 @@ static func _build_counter(b: _Builder, kit: Node3D, col_a: Color, col_b: Color,
 	kit.add_child(lbl)
 	kit.set_meta("counter", lbl)
 	kit.set_meta("counter_col", glow_col)
+	# Ammo readout under it (updated by the weapon system).
+	b.box("dark", Transform3D(panel_rot, pos + Vector3(0, -0.019, 0)), Vector3(0.0035, 0.012, 0.028))
+	var am := lbl.duplicate() as Label3D
+	am.name = "AmmoCounter"
+	am.text = "--"
+	am.font_size = 30
+	am.modulate = col_a.lerp(Color.WHITE, 0.45)
+	am.position = pos + Vector3(-0.0028, -0.019, 0.0)
+	kit.add_child(am)
+	kit.set_meta("ammo_counter", am)
 
 
 ## Special sight for a skin: a dressed-up red dot (frame, fins, gems and a

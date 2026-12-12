@@ -15,7 +15,7 @@ const DROP_LIFE := 35.0
 const MAX_DROPS := 10
 const GUN_RESPAWN := 30.0
 const CRATE_RESPAWN := 25.0
-const FLOOR_GUNS := ["sniper", "pump", "dmr", "ks12", "ak", "vx5", "smg", "px90", "sniper", "pump", "dmr"]
+const FLOOR_GUNS := ["sniper", "pump", "dmr", "ks12", "ak", "vx5", "smg", "px90", "zephyr", "hornet", "sniper", "pump", "dmr"]
 
 var game: Node
 var player: Node3D

@@ -208,7 +208,10 @@ def build():
     save("evo_seraph_dissolve", clip(find(MAGIC, "Healing Spell Impact 7"), maxlen=0.8, fout=0.3), -2.0)
     save("evo_seraph_rise", clip(find(MAGIC, "Retro Charge StereoUP 12"), maxlen=0.9, fout=0.3), -2.0)
     # Themed layers: real magazine / shot sounds with a short spell layer on top.
-    themes = {"wolf": zap, "dragon": flame, "viper": hiss, "phoenix": frost, "seraph": choir}
+    neon = clip(find(MAGIC, "Lightning Spell Impact 5"), maxlen=0.9, fout=0.3)
+    plasma = clip(find(MAGIC, "EMP_02"), maxlen=0.9, fout=0.3)
+    themes = {"wolf": zap, "dragon": flame, "viper": hiss, "phoenix": frost, "seraph": choir,
+              "kitsune": neon, "reaper": plasma}
     for an, layer in themes.items():
         short = fade(layer, fout=0.12, maxlen=0.25)
         save("evo_tail_" + an, fade(layer, fout=0.15, maxlen=0.3), -6.0)

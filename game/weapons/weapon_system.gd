@@ -408,7 +408,14 @@ func _apply_evo(w: Dictionary) -> void:
 	if clips.has("reload_tac_base"):
 		clips["reload_tac"] = clips["reload_tac_base"]
 		clips["reload_empty"] = clips["reload_empty_base"]
-		if lv >= 7 and def.has("profile") and def.get("action", "") != "pump":
+		if lv >= 5 and def.has("profile") and def.get("action", "") != "pump":
+			var sprof: Dictionary = def["profile"]
+			var sc := Clips.seraph_reload(sprof)
+			clips["reload_tac"] = Clips.retime(sc, float(def["tac_time"]))
+			var se := sc.duplicate(true)
+			se["name"] = "reload_empty"
+			clips["reload_empty"] = Clips.retime(se, float(def["empty_time"]))
+		elif lv >= 7 and def.has("profile") and def.get("action", "") != "pump":
 			var prof: Dictionary = def["profile"]
 			clips["reload_tac"] = Clips.retime(Clips.evo_reload(prof, false), float(def["tac_time"]))
 			clips["reload_empty"] = Clips.retime(Clips.evo_reload(prof, true), float(def["empty_time"]))
@@ -444,6 +451,7 @@ func evo_kill(pos: Vector3, headshot: bool) -> void:
 	var total := int(w.get("evo_kills", 0)) + 1
 	w["evo_kills"] = total
 	_evo_streak += 1
+	_buddy_spin = 1.0
 	EvoKit.set_kills(w.get("evo_kit"), total, true)
 	_evo_surge = 1.0
 	if lv < 5 or evo_fx == null:
@@ -481,6 +489,13 @@ func _update_evo(delta: float) -> void:
 		_evo_flex_target = 0.0
 	_evo_flex = move_toward(_evo_flex, _evo_flex_target, delta * (5.0 if _evo_flex_target > _evo_flex else 2.5))
 	var kit: Node3D = w.get("evo_kit")
+	if kit != null and is_instance_valid(kit) and kit.has_meta("ammo_counter"):
+		var am: Label3D = kit.get_meta("ammo_counter")
+		var t := "%02d" % int(w.get("ammo", 0))
+		if is_instance_valid(am) and am.text != t:
+			am.text = t
+			am.modulate = Color(1.0, 0.35, 0.25) if int(w.get("ammo", 0)) <= int(int(w["def"]["mag"]) * 0.2) else (Evo.theme(String(w["def"]["id"]))["a"] as Color).lerp(Color.WHITE, 0.45)
+	_update_buddy(delta, lv)
 	if kit != null and is_instance_valid(kit):
 		var eased := _evo_flex * _evo_flex * (3.0 - 2.0 * _evo_flex)
 		EvoKit.set_flex(kit, eased)
@@ -932,6 +947,29 @@ func _on_event(ev: String) -> void:
 		"evo_bolt":
 			var mz: Node3D = (w["model"]["markers"] as Dictionary).get("muzzle")
 			_evo_moment(mz, true, true)
+		"seraph_dissolve":
+			# The old magazine breaks up into gold feathers and light.
+			var m: Node3D = parts["mag"]
+			if evo_fx != null:
+				evo_fx.call("feathers", m.global_position, String(current()["def"]["id"]))
+			m.visible = false
+			_play_sound("evo_seraph_dissolve" if _evo_animal(current()) == "seraph" else "evo_magout_" + _evo_animal(current()), -5.0)
+		"seraph_gather":
+			var m: Node3D = parts["mag"]
+			if evo_fx != null:
+				evo_fx.call("gather", m.global_position, String(current()["def"]["id"]))
+			_evo_surge = maxf(_evo_surge, 0.5)
+			_play_sound("evo_seraph_rise" if _evo_animal(current()) == "seraph" else "evo_summon", -6.0)
+		"seraph_form":
+			# The new magazine appears inside a shell of light that fades.
+			var m: Node3D = parts["mag"]
+			m.visible = true
+			_seraph_shell(m)
+		"seraph_lock":
+			_evo_moment(parts["mag"] as Node3D, true)
+			_evo_flex = 0.15      # wings fold for an instant, then beat open again
+			_evo_flex_target = 1.0
+			_evo_surge = 1.0
 		"evo_roar":
 			_evo_surge = 1.0
 			_play_sound("evo_roar", -4.0)
@@ -943,6 +981,69 @@ func _on_event(ev: String) -> void:
 				_play_sound(ev, -3.0)
 		_:
 			_play_sound(ev, -6.0 if ev == "cloth" else -3.0)
+
+
+func _seraph_shell(mag: Node3D) -> void:
+	var w := current()
+	var top: bool = (w["def"] as Dictionary).get("mag_top", false)
+	var shell := MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = Vector3(0.056, 0.04, 0.37) if top else Vector3(0.036, 0.14, 0.07)
+	shell.mesh = bm
+	if not top:
+		shell.position = Vector3(0, -0.07, 0)
+	var th := Evo.theme(String((w["def"] as Dictionary).get("id", "")))
+	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.no_depth_test = false
+	var c: Color = th.get("a", Color(1, 0.8, 0.4))
+	m.albedo_color = Color(c.r, c.g, c.b, 0.9)
+	shell.material_override = m
+	shell.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mag.add_child(shell)
+	shell.scale = Vector3.ONE * 1.25
+	var tw := shell.create_tween().set_parallel(true)
+	tw.tween_property(shell, "scale", Vector3.ONE, 0.4).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	tw.tween_property(m, "albedo_color:a", 0.0, 0.45)
+	tw.chain().tween_callback(shell.queue_free)
+
+
+var _buddy: Node3D
+var _buddy_gun := ""
+var _buddy_t := 0.0
+var _buddy_spin := 0.0
+
+
+## Evo buddy: a small floating companion in the skin's style that hovers by
+## your left shoulder (LV5+), bobs, watches where you look and spins with a
+## flash when you get a kill.
+func _update_buddy(delta: float, lv: int) -> void:
+	var gid := String(current()["def"].get("id", ""))
+	var want := lv >= 5 and alive_view()
+	if not want:
+		if _buddy != null:
+			_buddy.visible = false
+		return
+	if _buddy == null or _buddy_gun != gid:
+		if _buddy != null:
+			_buddy.queue_free()
+		_buddy = EvoKit.make_buddy(gid)
+		_buddy_gun = gid
+		_buddy.scale = Vector3.ONE * 1.5
+		camera.add_child(_buddy)
+	_buddy.visible = ads_w < 0.5
+	_buddy_t += delta
+	_buddy_spin = maxf(0.0, _buddy_spin - delta * 1.6)
+	var sway := Vector3(sin(_buddy_t * 1.3) * 0.012, sin(_buddy_t * 2.1) * 0.016, 0.0)
+	_buddy.position = Vector3(-0.27, 0.12, -0.62) + sway
+	_buddy.rotation.y = sin(_buddy_t * 0.8) * 0.4 + _buddy_spin * TAU * 2.0
+	EvoKit.tick_buddy(_buddy, delta, _evo_surge)
+
+
+func alive_view() -> bool:
+	return visible and camera != null
 
 
 func _evo_animal(w: Dictionary) -> String:

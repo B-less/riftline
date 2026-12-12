@@ -12,7 +12,7 @@ const Shapes := preload("res://game/evo/evo_shapes.gd")
 const SKIN := preload("res://game/evo/evo_skin.gdshader")
 const PAINT := preload("res://game/evo/evo_paint.gdshader")
 
-const STYLE := {"wolf": 0.0, "dragon": 1.0, "viper": 2.0, "phoenix": 3.0, "seraph": 4.0}
+const STYLE := {"wolf": 0.0, "dragon": 1.0, "viper": 2.0, "phoenix": 3.0, "seraph": 4.0, "kitsune": 5.0, "reaper": 6.0}
 
 var sfx: Node
 var quality: int = 1
@@ -255,7 +255,108 @@ func _ready() -> void:
 		_bursts.append(_make_burst(16, 0.4, 0.018))
 	for i in 3:
 		_big.append(_make_burst(70, 0.9, 0.05))
+	_feather_p = _make_feathers()
+	_gather_p = _make_burst(40, 0.4, 0.016)
 	_build_banner()
+
+
+var _feather_p: CPUParticles3D
+var _gather_p: CPUParticles3D
+
+
+## Gold and white feathers that drift and tumble (Imperial Seraph reload).
+func _make_feathers() -> CPUParticles3D:
+	var p := CPUParticles3D.new()
+	p.emitting = false
+	p.one_shot = true
+	p.explosiveness = 0.85
+	p.amount = 28
+	p.lifetime = 1.1
+	p.local_coords = false
+	p.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+	p.emission_box_extents = Vector3(0.02, 0.01, 0.12)
+	p.direction = Vector3(0, 1, 0)
+	p.spread = 80.0
+	p.initial_velocity_min = 0.3
+	p.initial_velocity_max = 1.1
+	p.damping_min = 1.5
+	p.damping_max = 3.0
+	p.gravity = Vector3(0, -0.5, 0)
+	p.angular_velocity_min = -360.0
+	p.angular_velocity_max = 360.0
+	p.angle_min = 0.0
+	p.angle_max = 360.0
+	p.scale_amount_min = 0.7
+	p.scale_amount_max = 1.2
+	p.scale_amount_curve = _fade_curve()
+	var q := QuadMesh.new()
+	q.size = Vector2(0.012, 0.034)
+	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	m.vertex_color_use_as_albedo = true
+	m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var gt := GradientTexture2D.new()
+	var g := Gradient.new()
+	g.set_color(0, Color(1, 1, 1, 1))
+	g.set_color(1, Color(1, 1, 1, 0))
+	gt.gradient = g
+	gt.fill = GradientTexture2D.FILL_RADIAL
+	gt.fill_from = Vector2(0.5, 0.5)
+	gt.fill_to = Vector2(0.5, 1.0)
+	gt.width = 16
+	gt.height = 32
+	m.albedo_texture = gt
+	q.material = m
+	p.mesh = q
+	var cr := Gradient.new()
+	cr.set_color(0, Color(1.0, 0.97, 0.88, 1.0))
+	cr.add_point(0.5, Color(1.0, 0.82, 0.4, 0.9))
+	cr.set_color(1, Color(1.0, 0.7, 0.3, 0.0))
+	p.color_ramp = cr
+	add_child(p)
+	return p
+
+
+func feathers(pos: Vector3, gun: String) -> void:
+	if _feather_p == null:
+		return
+	# Feathers for the winged skins, glowing shards in the skin colours for the rest.
+	var th := Evo.theme(gun)
+	if not th.is_empty():
+		var winged := String(th["animal"]) in ["seraph", "phoenix"]
+		var cr := Gradient.new()
+		cr.set_color(0, Color(1.0, 0.97, 0.88, 1.0) if winged else (th["b"] as Color).lerp(Color.WHITE, 0.4))
+		cr.add_point(0.5, (th["a"] as Color))
+		cr.set_color(1, Color((th["a"] as Color).r, (th["a"] as Color).g, (th["a"] as Color).b, 0.0))
+		_feather_p.color_ramp = cr
+	_feather_p.global_transform = Transform3D(Basis.IDENTITY, pos)
+	_feather_p.restart()
+	flare(pos, Vector3.UP, gun, false)
+
+
+## Light gathering inward to a point (the new magazine forming).
+func gather(pos: Vector3, gun: String) -> void:
+	if _gather_p == null or not Evo.is_evo(gun):
+		return
+	var th := Evo.theme(gun)
+	var p := _gather_p
+	p.color_ramp = _ramp(th["b"], th["a"])
+	p.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE
+	p.emission_sphere_radius = 0.14
+	p.explosiveness = 0.2
+	p.lifetime = 0.4
+	p.spread = 180.0
+	p.initial_velocity_min = 0.0
+	p.initial_velocity_max = 0.05
+	p.radial_accel_min = -3.5
+	p.radial_accel_max = -2.5
+	p.damping_min = 0.0
+	p.damping_max = 0.0
+	p.gravity = Vector3.ZERO
+	p.global_transform = Transform3D(Basis.IDENTITY, pos)
+	p.restart()
 
 
 func _make_burst(amount: int, life: float, size: float) -> CPUParticles3D:
@@ -367,6 +468,10 @@ func moment_sound(gun: String) -> String:
 			return "evo_hiss"
 		"seraph":
 			return "evo_choir"
+		"kitsune":
+			return "evo_zap"
+		"reaper":
+			return "evo_hiss"
 	return "evo_frost"
 
 
@@ -384,9 +489,58 @@ func kill(pos: Vector3, gun: String, level: int, headshot: bool) -> void:
 	_fire_burst(p, pos, Vector3.UP, gun)
 	if level >= 6:
 		summon_world(pos, gun, 2.4, 1.9)
+	if level >= 7:
+		dome(pos, gun, 2.2)
 	banner(String(th["name"]), "EVO HEADSHOT" if headshot else "EVO KILL", th["a"])
 	if sfx != null:
 		sfx.play("evo_kill", -2.0, 0.04)
+
+
+const HOLO := preload("res://game/evo/evo_holo.gdshader")
+
+
+## LV7: a holographic hex dome in the skin's colours that springs up over the
+## spot and fades.
+func dome(pos: Vector3, gun: String, radius: float, life: float = 1.6) -> void:
+	var th := Evo.theme(gun)
+	if th.is_empty():
+		return
+	var mi := MeshInstance3D.new()
+	var sm := SphereMesh.new()
+	sm.radius = 1.0
+	sm.height = 1.0
+	sm.radial_segments = 24
+	sm.rings = 12
+	sm.is_hemisphere = true
+	mi.mesh = sm
+	var m := ShaderMaterial.new()
+	m.shader = HOLO
+	m.set_shader_parameter("col", (th["b"] as Color).lerp(th["a"], 0.35))
+	mi.material_override = m
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(mi)
+	mi.global_position = pos - Vector3(0, 1.0, 0)
+	mi.extra_cull_margin = 4.0
+	mi.scale = Vector3.ONE * 0.1
+	var tw := mi.create_tween()
+	tw.tween_property(mi, "scale", Vector3.ONE * radius, 0.45).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	tw.parallel().tween_method(func(v: float) -> void: m.set_shader_parameter("fade", v), 1.0, 0.0, life).set_delay(0.2)
+	tw.tween_callback(mi.queue_free)
+
+
+## Your kill ended the match with an Evo gun: big dome, banner and a short
+## slow-motion moment.
+func final_blow(pos: Vector3, gun: String) -> void:
+	var th := Evo.theme(gun)
+	if th.is_empty():
+		return
+	dome(pos, gun, 4.5, 2.6)
+	summon_world(pos, gun, 3.2, 2.6)
+	banner("FINAL BLOW", String(th["name"]), th["a"])
+	if sfx != null:
+		sfx.play("evo_roar", 0.0, 0.0)
+	Engine.time_scale = 0.35
+	get_tree().create_timer(0.9, true, false, true).timeout.connect(func() -> void: Engine.time_scale = 1.0)
 
 
 ## Spirit animal standing in the world (faces the camera, rises and fades).
