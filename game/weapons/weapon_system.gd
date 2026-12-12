@@ -394,6 +394,9 @@ func _apply_evo(w: Dictionary) -> void:
 				EvoKit.build_skin_optic("lava", glb, String(def.get("optic", "")))
 		# The themed reticle replaces the plain red dot.
 		var body: Node3D = (model["parts"] as Dictionary).get("body")
+		if body != null and body.has_node("BaseOptic"):
+			# The themed sight replaces the plain boxed red dot completely.
+			(body.get_node("BaseOptic") as Node3D).visible = not (lv >= 1 or lava) or String(def.get("optic", "")) != "red_dot"
 		if body != null:
 			for n in body.get_children():
 				if n is MeshInstance3D and (n as MeshInstance3D).mesh is SphereMesh:
@@ -495,6 +498,8 @@ func _update_evo(delta: float) -> void:
 		if is_instance_valid(am) and am.text != t:
 			am.text = t
 			am.modulate = Color(1.0, 0.35, 0.25) if int(w.get("ammo", 0)) <= int(int(w["def"]["mag"]) * 0.2) else (Evo.theme(String(w["def"]["id"]))["a"] as Color).lerp(Color.WHITE, 0.45)
+	if kit != null and is_instance_valid(kit):
+		EvoKit.set_ammo_frac(kit, float(w.get("ammo", 0)) / maxf(1.0, float(w["def"]["mag"])))
 	_update_buddy(delta, lv)
 	if kit != null and is_instance_valid(kit):
 		var eased := _evo_flex * _evo_flex * (3.0 - 2.0 * _evo_flex)

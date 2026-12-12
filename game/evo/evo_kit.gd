@@ -21,7 +21,8 @@ const Evo := preload("res://game/evo/evo.gd")
 const CRYSTAL := preload("res://game/evo/evo_crystal.gdshader")
 const RETICLE := preload("res://game/evo/evo_reticle.gdshader")
 const LAVA := preload("res://game/evo/lava_skin.gdshader")
-const RETICLE_STYLE := {"wolf": 0.0, "dragon": 1.0, "viper": 2.0, "phoenix": 3.0, "lava": 4.0, "seraph": 3.0, "kitsune": 0.0, "reaper": 2.0}
+const RETICLE_STYLE := {"wolf": 0.0, "dragon": 2.0, "viper": 1.0, "phoenix": 3.0, "lava": 4.0, "seraph": 5.0, "kitsune": 6.0, "reaper": 7.0}
+const HOLOSIGHT := preload("res://game/evo/evo_holosight.gdshader")
 
 const STYLE := {
 	"wolf": {"trim": "gold", "plate": "white", "dark": "silver"},
@@ -248,7 +249,9 @@ static func build(gun: String, level: int, glb: Node3D, mag_node: Node3D = null,
 	kit.add_child(static_part)
 	# Themed sight (first-person only: third-person guns have no optic model).
 	if optic != "":
-		kit.add_child(_optic(animal, th["a"], th["b"], S, optic, crystal_mat, kit_mats, sight_lift(glb) if optic == "red_dot" else 0.0))
+		var opt := _optic(animal, th["a"], th["b"], S, optic, crystal_mat, kit_mats, sight_lift(glb) if optic == "red_dot" else 0.0)
+		kit.add_child(opt)
+		kit.set_meta("optic", opt)
 	kit.set_meta("crystals", [crystal_mat])
 	kit.set_meta("mats", kit_mats.values())
 	kit.set_meta("flex", flex)
@@ -388,6 +391,26 @@ static func tick(kit: Node3D, delta: float, spin_rate: float, heat: float, strea
 		for e: Array in br:
 			if is_instance_valid(e[0]):
 				(e[0] as Node3D).rotation.z = float(e[1]) * -(0.06 + 0.06 * sin(bt * 1.6))
+	var opt: Node3D = kit.get_meta("optic") if kit.has_meta("optic") else null
+	if opt != null and is_instance_valid(opt):
+		for e: Array in opt.get_meta("anim", []):
+			var n: Node3D = e[0]
+			if not is_instance_valid(n):
+				continue
+			match String(e[1]):
+				"spin":
+					n.rotate_object_local(Vector3(0, 0, 1), delta * float(e[2]) * (0.8 + spin_rate * 0.25))
+				"breathe":
+					n.rotation.z = float(e[2]) * (0.05 + 0.06 * sin(tt * 1.6))
+				"flicker":
+					# Lightning: one bolt at a time, re-picked often, brighter while firing.
+					var on := int(tt * (11.0 + heat * 20.0)) % 4
+					for c in n.get_children():
+						(c as Node3D).visible = c.get_index() == on
+				"holo":
+					var hm := (n as MeshInstance3D).material_override as ShaderMaterial
+					if hm != null:
+						hm.set_shader_parameter("surge", heat)
 	var hl_n: Node3D = kit.get_meta("halo") if kit.has_meta("halo") else null
 	if hl_n != null and is_instance_valid(hl_n):
 		hl_n.rotate_object_local(Vector3(0, 0, 1), delta * 0.6)
@@ -868,54 +891,283 @@ static func _build_counter(b: _Builder, kit: Node3D, col_a: Color, col_b: Color,
 	kit.set_meta("ammo_counter", am)
 
 
-## Special sight for a skin: a dressed-up red dot (frame, fins, gems and a
-## themed reticle) or a dressed-up sniper scope (gold bands, fins, gems).
+## Themed sight for a skin. No two themes share a shape, and none is a box
+## with glass in it: each is an open frame around a round window, with the
+## theme's bulk kept low or at the back so the view stays clear.
+##   wolf     open silver ring, wolf ears and a lightning arc between the tips
+##   dragon   lower-jaw crescent with teeth holding a molten lens, swept horns
+##   viper    a snake coiled round the window, head and fangs on top
+##   phoenix  ice disc held between two feather prongs (scope: frost crown)
+##   seraph   upright golden halo with a crown and feather wing brackets
+##   kitsune  no glass: a hologram projected from two fox ears, nine-tail ammo meter
+##   reaper   open scythe-blade crescent at the front, a skull at the back
+##   lava     broken molten ring with drips
 ## `S` is the scope rail point in .glb space.
 static func _optic(animal: String, a: Color, bcol: Color, S: Vector3, optic: String, crystal_mat: ShaderMaterial, kit_mats: Dictionary, lift: float = 0.0) -> Node3D:
-	var b := _Builder.new(STYLE[animal], crystal_mat, kit_mats)
+	var b := _Builder.new(STYLE.get(animal, STYLE["wolf"]), crystal_mat, kit_mats)
 	var root := Node3D.new()
 	root.name = "EvoOptic"
+	var anim: Array = []
+	var glow_col := bcol.lerp(a, 0.35)
 	if optic == "red_dot":
 		var o := Vector3(0, S.y + 0.029 + lift, S.z - 0.01)
+		var R := 0.0205                 # clear window radius
+		var zf := o.z - 0.012           # front frame plane (lens plane)
+		var foot := S.y + lift          # rail top
 		if lift > 0.002:
-			# Riser block under the sight.
-			b.box("dark", Transform3D(Basis.IDENTITY, Vector3(0, S.y + 0.005 + lift * 0.5, o.z)), Vector3(0.024, lift + 0.01, 0.046))
-		for sx in [-1.0, 1.0]:
-			var side := o + Vector3(sx * 0.0285, 0.0, 0.0)
-			b.armour("plate", side, 0.056, 0.03, 0.003)
-			b.armour("trim", side - Vector3(sx * 0.0012, 0, 0), 0.064, 0.038, 0.002)
-			b.crystal(Transform3D(Basis.from_euler(Vector3(0, deg_to_rad(sx * 90.0), 0)), side + Vector3(sx * 0.003, -0.002, 0.004)), 0.016, 0.005, 6, Vector3(sx, 0, 0))
-		# Gold frame around the front of the lens.
-		var fz := o.z - 0.026
-		b.box("trim", Transform3D(Basis.IDENTITY, Vector3(0, o.y + 0.0245, fz)), Vector3(0.056, 0.004, 0.006))
-		b.box("trim", Transform3D(Basis.IDENTITY, Vector3(0, o.y - 0.022, fz)), Vector3(0.056, 0.004, 0.006))
-		# Crest on top.
-		var top := o + Vector3(0, 0.026, 0.006)
+			# Sculpted riser (tapers towards the top) instead of a block.
+			b.extrude("dark", Transform3D(Basis.IDENTITY, Vector3.ZERO), PackedVector2Array([Vector2(o.z - 0.024, S.y), Vector2(o.z + 0.02, S.y), Vector2(o.z + 0.012, foot), Vector2(o.z - 0.016, foot)]), 0.013)
+			b.extrude("trim", Transform3D(Basis.IDENTITY, Vector3.ZERO), PackedVector2Array([Vector2(o.z - 0.02, S.y + lift * 0.35), Vector2(o.z + 0.016, S.y + lift * 0.35), Vector2(o.z + 0.013, S.y + lift * 0.6), Vector2(o.z - 0.017, S.y + lift * 0.6)]), 0.0145)
+		var lens_tint := a
+		var lens_on := true
 		match animal:
 			"wolf":
+				# Open ring (gap at the top, where the lightning jumps).
+				b.arc("trim", Transform3D(Basis.IDENTITY, Vector3(0, o.y, zf)), R + 0.0016, 0.0032, 0.006, deg_to_rad(-55.0), deg_to_rad(235.0), 30)
+				b.arc("dark", Transform3D(Basis.IDENTITY, Vector3(0, o.y, zf + 0.004)), R + 0.003, 0.002, 0.004, deg_to_rad(-55.0), deg_to_rad(235.0), 30)
 				for sx in [-1.0, 1.0]:
-					b.blade("dark", Transform3D(Basis.from_euler(Vector3(deg_to_rad(-60.0), deg_to_rad(sx * 14.0), 0)), top + Vector3(sx * 0.012, 0, 0.012)), 0.03, 0.014, 0.003, 0.1)
+					# Tall wolf ears rising from either side of the gap.
+					var base0 := Vector2(sx * (R + 0.004), 0.006)
+					var base1 := Vector2(sx * (R * 0.45), R + 0.002)
+					var tip := Vector2(sx * (R + 0.006), R + 0.026)
+					b.extrude("plate", Transform3D(FRONT, Vector3(0, o.y, zf + 0.001)), PackedVector2Array([base0, tip, base1]), 0.004)
+					var c := (base0 + base1 + tip) / 3.0
+					b.extrude("trim", Transform3D(FRONT, Vector3(0, o.y, zf - 0.0015)), PackedVector2Array([c + (base0 - c) * 0.55, c + (tip - c) * 0.62, c + (base1 - c) * 0.55]), 0.0015)
+					# Fangs on the jaw under the window.
+					b.blade("trim", Transform3D(_front_dir(Vector2(-sx * 0.25, 1.0)), Vector3(sx * 0.008, o.y - R - 0.0075, zf)), 0.008, 0.0035, 0.002, 0.0)
+				# Jaw: a crescent of silver under the window.
+				b.extrude("dark", Transform3D(FRONT, Vector3(0, o.y, zf + 0.002)), _crescent(R + 0.004, 200.0, 340.0, 0.003, 0.0075), 0.006)
+				# Lightning arcing between the ear tips (three flickering variants).
+				var arcs := Node3D.new()
+				arcs.name = "Lightning"
+				for v in 3:
+					arcs.add_child(_zigzag(Vector3(-(R + 0.004), o.y + R + 0.016, zf - 0.0005), Vector3(R + 0.004, o.y + R + 0.016, zf - 0.0005), 7, 0.0055, 0.0011, glow_col, 1000 + v))
+				root.add_child(arcs)
+				anim.append([arcs, "flicker", 0.0])
+				lens_tint = a.lerp(Color(0.6, 0.85, 1.0), 0.5)
 			"dragon":
+				# Lower jaw: thick crimson crescent, gold lip, top left open.
+				b.extrude("plate", Transform3D(FRONT, Vector3(0, o.y, zf + 0.002)), _crescent(R + 0.0045, 185.0, 355.0, 0.0025, 0.0095), 0.008)
+				b.arc("trim", Transform3D(Basis.IDENTITY, Vector3(0, o.y, zf - 0.0025)), R + 0.0012, 0.0016, 0.003, deg_to_rad(190.0), deg_to_rad(350.0), 22)
+				# Two long teeth at the jaw ends hold the lens.
 				for sx in [-1.0, 1.0]:
-					b.blade("trim", Transform3D(Basis.from_euler(Vector3(deg_to_rad(-25.0), deg_to_rad(sx * 18.0), 0)), top + Vector3(sx * 0.014, 0, -0.01)), 0.05, 0.009, 0.003, 0.35)
+					b.blade("trim", Transform3D(_front_dir(Vector2(-sx * 0.35, 1.0)), Vector3(sx * (R + 0.003), o.y - 0.002, zf - 0.001)), 0.016, 0.005, 0.003, 0.1)
+					# Horns sweep up and back over the shooter's line, well outside the window.
+					b.blade("dark", Transform3D(Basis.from_euler(Vector3(deg_to_rad(-14.0), deg_to_rad(sx * 30.0), 0)), Vector3(sx * (R + 0.007), o.y + 0.002, zf + 0.004)), 0.032, 0.007, 0.0035, 0.3)
+					b.blade("trim", Transform3D(Basis.from_euler(Vector3(deg_to_rad(-6.0), deg_to_rad(sx * 40.0), 0)), Vector3(sx * (R + 0.008), o.y - 0.005, zf + 0.006)), 0.022, 0.005, 0.003, 0.25)
+				# Small teeth along the jaw, outside the window edge.
+				for i in 5:
+					var ang := deg_to_rad(215.0 + i * 27.5)
+					var d := Vector2(cos(ang), sin(ang))
+					b.crystal_mat_key("trim", Transform3D(_front_dir(d), Vector3(d.x * (R + 0.0025), o.y + d.y * (R + 0.0025), zf - 0.002)), 0.0045, 0.0013, 4)
+				# Ember gem on the chin.
+				b.crystal(Transform3D(Basis.IDENTITY, Vector3(0, o.y - R - 0.008, zf - 0.004)), 0.008, 0.003, 6)
+				lens_tint = Color(1.0, 0.45, 0.1)
 			"viper":
+				# A snake coiled one and a quarter turns round the window.
+				var segs := 14
+				var turns := 1.2
+				for i in segs:
+					var t0 := float(i) / segs
+					var t1 := float(i + 1) / segs
+					var a0 := 90.0 - t0 * turns * 360.0
+					var a1 := 90.0 - t1 * turns * 360.0
+					var r0 := R + 0.003 + t0 * 0.0075
+					var w0 := 0.0055 * (1.0 - t0 * 0.6)
+					var w1 := 0.0055 * (1.0 - t1 * 0.6)
+					b.extrude("plate" if i % 2 == 0 else "dark", Transform3D(FRONT, Vector3(0, o.y, zf + 0.001 + t0 * 0.003)), _crescent_r(r0, r0 + 0.0075 / segs, a1, a0, w1, w0), 0.006 - t0 * 0.002)
+				# Head on top, tilted down at the window, with fangs.
+				var hp := Vector2(0.0, R + 0.0095)
+				var head := PackedVector2Array([hp + Vector2(-0.011, 0.002), hp + Vector2(-0.006, 0.009), hp + Vector2(0.006, 0.009), hp + Vector2(0.011, 0.002), hp + Vector2(0.004, -0.006), hp + Vector2(-0.004, -0.006)])
+				b.extrude("plate", Transform3D(FRONT, Vector3(0, o.y, zf - 0.001)), head, 0.008)
+				b.extrude("dark", Transform3D(FRONT, Vector3(0, o.y, zf - 0.0055)), _inset_poly(head, 0.0025), 0.0015)
 				for sx in [-1.0, 1.0]:
-					b.blade("plate", Transform3D(Basis.from_euler(Vector3(deg_to_rad(-12.0), deg_to_rad(sx * 30.0), deg_to_rad(sx * 20.0))), o + Vector3(sx * 0.026, 0.01, -0.012)), 0.04, 0.016, 0.003, 0.0)
+					b.blade("trim", Transform3D(_front_dir(Vector2(-sx * 0.15, -1.0)), Vector3(sx * 0.0035, o.y + R + 0.0045, zf - 0.003)), 0.0065, 0.0022, 0.0015, 0.0)
+					b.crystal(Transform3D(Basis.IDENTITY, Vector3(sx * 0.0045, o.y + R + 0.013, zf - 0.006)), 0.004, 0.0016, 5)
+				lens_tint = Color(0.35, 1.0, 0.45)
 			"phoenix":
-				for i in 3:
-					b.blade("trim" if i != 1 else "plate", Transform3D(Basis.from_euler(Vector3(deg_to_rad(-30.0 - i * 15.0), 0, 0)), top + Vector3(0, 0, -0.008 + i * 0.008)), 0.035 - i * 0.004, 0.009, 0.003, 0.3)
-			_:
+				# Clear ice disc held between two feather prongs.
+				b.ring("dark", Transform3D(Basis.IDENTITY, Vector3(0, o.y, zf)), R + 0.0015, 0.0025, 0.005, 30)
 				for sx in [-1.0, 1.0]:
-					b.crystal_mat_key("dark", Transform3D(Basis.from_euler(Vector3(deg_to_rad(-70.0), deg_to_rad(sx * 20.0), 0)), top + Vector3(sx * 0.012, 0, 0.0)), 0.022, 0.006, 5)
-		var part := b.finish("Housing")
-		root.add_child(part)
-		# Themed reticle in the lens (replaces the plain red dot).
+					for i in 3:
+						var dir := Vector2(sx * cos(deg_to_rad(70.0 - i * 28.0)), sin(deg_to_rad(70.0 - i * 28.0)))
+						b.blade("trim" if i == 1 else "plate", Transform3D(_front_dir(dir), Vector3(sx * (R + 0.003), o.y + 0.004 - i * 0.004, zf + 0.001)), 0.026 - i * 0.005, 0.007, 0.002, -sx * 0.25)
+				for k in 6:
+					var ang := TAU * float(k) / 6.0 + PI / 6.0
+					var d := Vector2(cos(ang), sin(ang))
+					b.crystal(Transform3D(_front_dir(-d), Vector3(d.x * (R + 0.004), o.y + d.y * (R + 0.004), zf - 0.001)), 0.007, 0.0016, 4)
+				lens_tint = Color(0.6, 0.9, 1.0)
+			"seraph":
+				# Upright golden halo on a slim stalk.
+				b.ring("trim", Transform3D(Basis.IDENTITY, Vector3(0, o.y, zf)), R + 0.0022, 0.0045, 0.006, 32)
+				b.ring("plate", Transform3D(Basis.IDENTITY, Vector3(0, o.y, zf + 0.0045)), R + 0.0028, 0.0022, 0.003, 32)
+				# Crown of rays on the upper arc.
+				for k in 7:
+					var ang := deg_to_rad(45.0 + k * 15.0)
+					var d := Vector2(cos(ang), sin(ang))
+					var ln := 0.013 if k == 3 else (0.0095 if k % 2 == 1 else 0.007)
+					b.crystal(Transform3D(_front_dir(-d), Vector3(d.x * (R + 0.0045), o.y + d.y * (R + 0.0045), zf - 0.0005)), ln, 0.0017, 4)
+				var root_wing: Array = []
+				for sx in [-1.0, 1.0]:
+					var wb := _Builder.new(STYLE["seraph"], crystal_mat, kit_mats)
+					for i in 3:
+						var ang2 := deg_to_rad(8.0 + i * 20.0)
+						var dir := Vector2(sx * cos(ang2), sin(ang2))
+						wb.blade("plate" if i != 1 else "trim", Transform3D(_front_dir(dir), Vector3(sx * 0.0015, -0.002 + i * 0.002, 0.0)), 0.03 - i * 0.004, 0.009, 0.002, sx * 0.3)
+					wb.blade("trim", Transform3D(_front_dir(Vector2(sx, -0.25)), Vector3(sx * 0.001, -0.004, -0.001)), 0.017, 0.006, 0.002, -sx * 0.2)
+					var wing := wb.finish("Wing")
+					var pivot := Node3D.new()
+					pivot.name = "WingPivot"
+					pivot.position = Vector3(sx * (R + 0.005), o.y - 0.003, zf + 0.002)
+					pivot.add_child(wing)
+					root.add_child(pivot)
+					anim.append([pivot, "breathe", sx])
+				# Slow-spinning outer bead ring.
+				var hb := _Builder.new(STYLE["seraph"], crystal_mat, kit_mats)
+				hb.ring("trim", Transform3D.IDENTITY, R + 0.0072, 0.0012, 0.0015, 36)
+				for k in 12:
+					var ang := TAU * float(k) / 12.0
+					hb.crystal(Transform3D(Basis.IDENTITY, Vector3(cos(ang), sin(ang), 0.0) * (R + 0.0072)), 0.003, 0.0013, 4)
+				var beads := hb.finish("HaloBeads")
+				beads.position = Vector3(0, o.y, zf + 0.002)
+				root.add_child(beads)
+				anim.append([beads, "spin", 0.5])
+				lens_tint = Color(1.0, 0.85, 0.5)
+			"kitsune":
+				# No glass: a hologram projected between two fox-ear emitters.
+				lens_on = false
+				for sx in [-1.0, 1.0]:
+					var e0 := Vector2(sx * (R + 0.002), -R - 0.004)
+					var e1 := Vector2(sx * (R + 0.0085), -R - 0.004)
+					var tip := Vector2(sx * (R + 0.007), R + 0.02)
+					var ear := PackedVector2Array([e0, e1, tip])
+					b.extrude("plate", Transform3D(FRONT, Vector3(0, o.y, o.z + 0.008)), ear, 0.006)
+					var c := (e0 + e1 + tip) / 3.0
+					b.extrude("crystal", Transform3D(FRONT, Vector3(0, o.y, o.z + 0.0045)), PackedVector2Array([c + (e0 - c) * 0.5, c + (e1 - c) * 0.5, c + (tip - c) * 0.7]), 0.0015)
+					# Projector lens at the ear tip.
+					b.crystal(Transform3D(Basis.IDENTITY, Vector3(tip.x * 0.92, o.y + R + 0.012, o.z + 0.004)), 0.006, 0.0018, 6)
+				# Emitter base under the screen.
+				# Emitter: a slim wedge on the rail joining the two ear posts.
+				b.extrude("dark", Transform3D(Basis.IDENTITY, Vector3(0, 0, 0)), PackedVector2Array([Vector2(o.z - 0.014, foot), Vector2(o.z + 0.018, foot), Vector2(o.z + 0.014, o.y - R - 0.004), Vector2(o.z - 0.004, o.y - R - 0.006)]), 0.012)
+				b.extrude("dark", Transform3D(Basis.IDENTITY, Vector3(0, o.y - R - 0.0065, o.z + 0.008)), PackedVector2Array([Vector2(-0.004, -0.0025), Vector2(0.004, -0.0025), Vector2(0.004, 0.0015), Vector2(-0.004, 0.0015)]), 2.0 * R + 0.018)
+				b.crystal(Transform3D(Basis.IDENTITY, Vector3(0, o.y - R - 0.004, o.z - 0.004)), 0.006, 0.002, 6)
+				var holo := MeshInstance3D.new()
+				holo.name = "HoloScreen"
+				var hq := QuadMesh.new()
+				hq.size = Vector2(2.0 * R + 0.006, 2.0 * R + 0.006)
+				holo.mesh = hq
+				var hm := ShaderMaterial.new()
+				hm.shader = HOLOSIGHT
+				hm.set_shader_parameter("col", bcol)
+				hm.set_shader_parameter("col2", a)
+				holo.material_override = hm
+				holo.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				holo.position = Vector3(0, o.y, zf)
+				root.add_child(holo)
+				# Nine-tail ammo meter under the screen.
+				var meter: Array = []
+				var lit_m := _glow_mat(a)
+				var dim_m := _glow_mat(a * 0.18)
+				for k in 9:
+					var a0 := 205.0 + k * 15.0
+					var seg := MeshInstance3D.new()
+					var am := ArrayMesh.new()
+					var st := SurfaceTool.new()
+					st.begin(Mesh.PRIMITIVE_TRIANGLES)
+					var poly := _crescent(R + 0.0055, a0, a0 + 11.5, 0.0022, 0.0034)
+					var idx := Geometry2D.triangulate_polygon(poly)
+					for ii in idx:
+						st.set_normal(Vector3(0, 0, 1))
+						st.add_vertex(Vector3(poly[ii].x, poly[ii].y, 0.0))
+					am = st.commit()
+					seg.mesh = am
+					seg.material_override = lit_m
+					seg.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+					seg.position = Vector3(0, o.y, zf - 0.0005)
+					seg.set_meta("lit", lit_m)
+					seg.set_meta("dim", dim_m)
+					root.add_child(seg)
+					meter.append(seg)
+				root.set_meta("tail_meter", meter)
+				anim.append([holo, "holo", 0.0])
+			"reaper":
+				# Open scythe-blade crescent, pointed at both ends, gap at the top.
+				b.extrude("trim", Transform3D(FRONT, Vector3(0, o.y, zf)), _blade_arc(R + 0.0035, 118.0, 418.0, 0.0075), 0.0045)
+				b.extrude("crystal", Transform3D(FRONT, Vector3(0, o.y, zf - 0.0028)), _crescent(R + 0.0006, 135.0, 400.0, 0.0008, 0.0016), 0.0012)
+				# The blade's spine curls past the top into a hooked tip.
+				b.blade("trim", Transform3D(_front_dir(Vector2(1.0, -0.55)), Vector3(cos(deg_to_rad(58.0)) * (R + 0.004), o.y + sin(deg_to_rad(58.0)) * (R + 0.004), zf)), 0.011, 0.004, 0.003, -0.4)
+				# Skull at the back, kept below the sight line.
+				var sk := PackedVector2Array()
+				var sc := Vector2(0, -R - 0.0105)
+				for i in 13:
+					var ang := deg_to_rad(-20.0 + i * (220.0 / 12.0))
+					sk.append(sc + Vector2(cos(ang) * 0.0125, sin(ang) * 0.0095 + 0.002))
+				sk.append(sc + Vector2(-0.0075, -0.0085))
+				sk.append(sc + Vector2(-0.004, -0.011))
+				sk.append(sc + Vector2(0.004, -0.011))
+				sk.append(sc + Vector2(0.0075, -0.0085))
+				b.extrude("dark", Transform3D(FRONT, Vector3(0, o.y, o.z + 0.014)), sk, 0.012)
+				for sx in [-1.0, 1.0]:
+					b.crystal(Transform3D(Basis.IDENTITY, Vector3(sx * 0.0048, o.y - R - 0.0085, o.z + 0.0075)), 0.006, 0.0026, 6)
+				# Teeth.
+				for i in 4:
+					b.box("trim", Transform3D(Basis.IDENTITY, Vector3(-0.0042 + i * 0.0028, o.y - R - 0.019, o.z + 0.0085)), Vector3(0.0018, 0.003, 0.002))
+				# Snath: a slim stalk from the skull to the blade.
+				b.extrude("dark", Transform3D(Basis.IDENTITY, Vector3(0, 0, 0)), PackedVector2Array([Vector2(zf - 0.004, foot), Vector2(o.z + 0.02, foot), Vector2(o.z + 0.016, o.y - R - 0.002), Vector2(zf + 0.004, o.y - R - 0.004)]), 0.008)
+				# A rune ring behind the blade turns slowly.
+				var rb := _Builder.new(STYLE["reaper"], crystal_mat, kit_mats)
+				for k in 6:
+					var a0 := k * 60.0
+					rb.extrude("crystal", Transform3D(FRONT, Vector3.ZERO), _crescent(R + 0.0085, a0, a0 + 38.0, 0.0012, 0.0012), 0.001)
+				var rr := rb.finish("RuneRing")
+				rr.position = Vector3(0, o.y, zf + 0.004)
+				root.add_child(rr)
+				anim.append([rr, "spin", -0.8])
+				lens_tint = Color(0.4, 1.0, 0.5)
+			_:
+				# Lava: broken molten ring with drips.
+				for k in 4:
+					var a0 := 22.0 + k * 90.0
+					b.extrude("trim", Transform3D(FRONT, Vector3(0, o.y, zf)), _crescent(R + 0.003, a0, a0 + 66.0, 0.0035, 0.0055), 0.006)
+				for sx in [-1.0, 0.0, 1.0]:
+					b.crystal(Transform3D(_front_dir(Vector2(0, -1)), Vector3(sx * 0.009, o.y - R - 0.006 + absf(sx) * 0.002, zf - 0.001)), 0.007, 0.0018, 5)
+				lens_tint = Color(1.0, 0.4, 0.05)
+		# Shared mount: a slim tapered post from the rail to the frame (kitsune
+		# and reaper bring their own).
+		if animal != "kitsune" and animal != "reaper":
+			var top_y := o.y - R - 0.003
+			b.extrude("dark", Transform3D(Basis.IDENTITY, Vector3(0, 0, 0)), PackedVector2Array([Vector2(zf - 0.008, foot), Vector2(o.z + 0.016, foot), Vector2(o.z + 0.006, top_y), Vector2(zf + 0.001, top_y)]), 0.012)
+			b.extrude("trim", Transform3D(Basis.IDENTITY, Vector3(0, 0, 0)), PackedVector2Array([Vector2(zf - 0.01, foot), Vector2(o.z + 0.018, foot), Vector2(o.z + 0.017, foot + 0.0025), Vector2(zf - 0.009, foot + 0.0025)]), 0.018)
+		root.add_child(b.finish("Housing"))
+		if lens_on:
+			var lens := MeshInstance3D.new()
+			lens.name = "Lens"
+			var cm := CylinderMesh.new()
+			cm.top_radius = R + 0.0008
+			cm.bottom_radius = R + 0.0008
+			cm.height = 0.0008
+			cm.radial_segments = 28
+			cm.rings = 1
+			lens.mesh = cm
+			var lm := StandardMaterial3D.new()
+			lm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+			lm.albedo_color = Color(lens_tint.r, lens_tint.g, lens_tint.b, 0.07)
+			lm.metallic = 0.2
+			lm.roughness = 0.05
+			lm.rim_enabled = true
+			lm.rim = 0.6
+			lens.material_override = lm
+			lens.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			lens.rotation_degrees = Vector3(90, 0, 0)
+			lens.position = Vector3(0, o.y, zf)
+			root.add_child(lens)
+		# Themed reticle in the window.
 		var q := QuadMesh.new()
 		q.size = Vector2(0.026, 0.026)
 		var rm := ShaderMaterial.new()
 		rm.shader = RETICLE
 		rm.set_shader_parameter("style", float(RETICLE_STYLE.get(animal, 0.0)))
-		rm.set_shader_parameter("col", bcol.lerp(a, 0.35))
+		rm.set_shader_parameter("col", glow_col)
 		var rq := MeshInstance3D.new()
 		rq.name = "Reticle"
 		rq.mesh = q
@@ -926,26 +1178,188 @@ static func _optic(animal: String, a: Color, bcol: Color, S: Vector3, optic: Str
 	elif optic == "scope":
 		var y := S.y + 0.045
 		var z := S.z - 0.04
-		for i in 4:
-			var bz := z - 0.08 + i * 0.05
-			b.tube("trim" if i % 2 == 0 else "dark", Transform3D(Basis.IDENTITY, Vector3(0, y, bz)), 0.0195, 0.008)
-		b.tube("trim", Transform3D(Basis.IDENTITY, Vector3(0, y, z - 0.172)), 0.0265, 0.008)
-		b.tube("trim", Transform3D(Basis.IDENTITY, Vector3(0, y, z + 0.124)), 0.023, 0.006)
-		for sx in [-1.0, 1.0]:
-			b.crystal(Transform3D(Basis.from_euler(Vector3(0, deg_to_rad(sx * 90.0), 0)), Vector3(sx * 0.021, y, z - 0.03)), 0.02, 0.006, 6, Vector3(sx, 0, 0))
-			b.blade("trim", Transform3D(Basis.from_euler(Vector3(deg_to_rad(-10.0), deg_to_rad(sx * 25.0), 0)), Vector3(sx * 0.017, y + 0.008, z - 0.06)), 0.09, 0.012, 0.003, 0.25)
-		for i in 3:
-			b.blade("plate" if i % 2 == 0 else "trim", Transform3D(Basis.from_euler(Vector3(deg_to_rad(-20.0 - i * 14.0), 0, 0)), Vector3(0, y + 0.017, z + 0.03 + i * 0.012)), 0.05 - i * 0.008, 0.01, 0.003, 0.3)
+		var zo := z - 0.148            # objective (front) end
+		var ze := z + 0.124            # eyepiece (rear) end
+		if animal == "phoenix" or animal == "lava" or not STYLE.has(animal):
+			# Frost crown round the objective: ice ring and radiating shards.
+			b.ring("dark", Transform3D(Basis.IDENTITY, Vector3(0, y, zo)), 0.029, 0.005, 0.01, 28)
+			for k in 10:
+				var ang := TAU * float(k) / 10.0 + 0.3
+				var d := Vector2(cos(ang), sin(ang))
+				var ln := 0.032 if k % 2 == 0 else 0.019
+				b.crystal(Transform3D(_front_dir(-d), Vector3(d.x * 0.03, y + d.y * 0.03, zo + 0.002)), ln, 0.0045, 4)
+			# Glowing ice disc over the objective.
+			var disc := MeshInstance3D.new()
+			var dm := CylinderMesh.new()
+			dm.top_radius = 0.025
+			dm.bottom_radius = 0.025
+			dm.height = 0.003
+			dm.radial_segments = 24
+			disc.mesh = dm
+			disc.material_override = crystal_mat
+			disc.rotation_degrees = Vector3(90, 0, 0)
+			disc.position = Vector3(0, y, zo - 0.004)
+			disc.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			root.add_child(disc)
+			# Feather wings swept back along both sides of the tube.
+			for sx in [-1.0, 1.0]:
+				for i in 4:
+					b.blade("plate" if i % 2 == 0 else "trim", Transform3D(Basis.from_euler(Vector3(deg_to_rad(-6.0 - i * 9.0), deg_to_rad(sx * (12.0 + i * 6.0)), 0)), Vector3(sx * 0.02, y + 0.004 + i * 0.003, z - 0.12 + i * 0.03)), 0.11 - i * 0.015, 0.014, 0.003, 0.2)
+			# Ice bands with a turning frost ring in the middle.
+			for bz in [z - 0.06, z + 0.05]:
+				b.ring("dark", Transform3D(Basis.IDENTITY, Vector3(0, y, bz)), 0.0215, 0.003, 0.012, 24)
+			# Eyepiece crest: three feathers fanning back over the top.
+			for i in 3:
+				b.blade("trim" if i == 1 else "plate", Transform3D(Basis.from_euler(Vector3(deg_to_rad(-12.0 - i * 12.0), 0, 0)), Vector3(0, y + 0.019, ze - 0.06 + i * 0.014)), 0.06 - i * 0.012, 0.011, 0.003, 0.35)
+			var fb := _Builder.new(STYLE.get(animal, STYLE["phoenix"]), crystal_mat, kit_mats)
+			for k in 6:
+				var ang := TAU * float(k) / 6.0
+				fb.crystal(Transform3D(_front_dir(-Vector2(cos(ang), sin(ang))), Vector3(cos(ang), sin(ang), 0.0) * 0.024), 0.009, 0.0022, 4)
+			fb.ring("dark", Transform3D.IDENTITY, 0.0235, 0.0025, 0.006, 24)
+			var fr := fb.finish("FrostRing")
+			fr.position = Vector3(0, y, z - 0.035)
+			root.add_child(fr)
+			anim.append([fr, "spin", 0.7])
+		else:
+			for i in 4:
+				var bz := z - 0.08 + i * 0.05
+				b.tube("trim" if i % 2 == 0 else "dark", Transform3D(Basis.IDENTITY, Vector3(0, y, bz)), 0.0195, 0.008)
+			b.tube("trim", Transform3D(Basis.IDENTITY, Vector3(0, y, zo)), 0.0265, 0.008)
+			b.tube("trim", Transform3D(Basis.IDENTITY, Vector3(0, y, ze)), 0.023, 0.006)
 		root.add_child(b.finish("ScopeKit"))
 	if animal == "lava":
 		for mi in root.find_children("*", "MeshInstance3D", true, false):
-			if mi.name != "Reticle" and (mi as MeshInstance3D).material_override != crystal_mat:
-				var lm := ShaderMaterial.new()
-				lm.shader = LAVA
-				lm.set_shader_parameter("gun_len", 0.12)
-				lm.set_shader_parameter("z_front", -0.06)
-				(mi as MeshInstance3D).material_overlay = lm
+			if mi.name != "Reticle" and mi.name != "Lens" and (mi as MeshInstance3D).material_override != crystal_mat:
+				var lm2 := ShaderMaterial.new()
+				lm2.shader = LAVA
+				lm2.set_shader_parameter("gun_len", 0.12)
+				lm2.set_shader_parameter("z_front", -0.06)
+				(mi as MeshInstance3D).material_overlay = lm2
+	root.set_meta("anim", anim)
 	return root
+
+
+## Basis that lays a shape flat facing the shooter: profile x -> world x.
+const FRONT := Basis(Vector3(0, 0, 1), Vector3(0, 1, 0), Vector3(1, 0, 0))
+
+
+## Basis for a blade / crystal lying in the sight's front plane, pointing along `d`.
+static func _front_dir(d: Vector2) -> Basis:
+	var z := Vector3(d.x, d.y, 0.0).normalized()
+	var y := Vector3(-z.y, z.x, 0.0)
+	return Basis(Vector3(0, 0, 1), y, z)
+
+
+## Flat crescent (an arc band) from angle a0 to a1 in degrees, centred on the
+## origin. Width goes w0 at the ends to w1 at the middle.
+static func _crescent(r: float, a0: float, a1: float, w0: float, w1: float, n: int = 18) -> PackedVector2Array:
+	var outer := PackedVector2Array()
+	var inner := PackedVector2Array()
+	for i in n + 1:
+		var t := float(i) / n
+		var ang := deg_to_rad(lerpf(a0, a1, t))
+		var w := lerpf(w0, w1, sin(t * PI))
+		var d := Vector2(cos(ang), sin(ang))
+		outer.append(d * (r + w * 0.5))
+		inner.append(d * (r - w * 0.5))
+	inner.reverse()
+	outer.append_array(inner)
+	return outer
+
+
+## Arc band whose radius goes r0 -> r1 (for coils); width w0 -> w1.
+static func _crescent_r(r0: float, r1: float, a0: float, a1: float, w0: float, w1: float, n: int = 6) -> PackedVector2Array:
+	var outer := PackedVector2Array()
+	var inner := PackedVector2Array()
+	for i in n + 1:
+		var t := float(i) / n
+		var ang := deg_to_rad(lerpf(a0, a1, t))
+		var r := lerpf(r0, r1, t)
+		var w := lerpf(w0, w1, t)
+		var d := Vector2(cos(ang), sin(ang))
+		outer.append(d * (r + w * 0.5))
+		inner.append(d * (r - w * 0.5))
+	inner.reverse()
+	outer.append_array(inner)
+	return outer
+
+
+## Scythe blade: an arc band with sharp points at both ends, its edge on the inside.
+static func _blade_arc(r: float, a0: float, a1: float, w: float, n: int = 28) -> PackedVector2Array:
+	var outer := PackedVector2Array()
+	var inner := PackedVector2Array()
+	for i in n + 1:
+		var t := float(i) / n
+		var ang := deg_to_rad(lerpf(a0, a1, t))
+		var ww := w * pow(sin(t * PI), 0.6) + 0.0004
+		var d := Vector2(cos(ang), sin(ang))
+		outer.append(d * (r + ww * 0.3))
+		inner.append(d * (r - ww * 0.7))
+	inner.reverse()
+	outer.append_array(inner)
+	return outer
+
+
+static func _inset_poly(p: PackedVector2Array, d: float) -> PackedVector2Array:
+	var c := Vector2.ZERO
+	for v in p:
+		c += v
+	c /= p.size()
+	var out := PackedVector2Array()
+	for v in p:
+		out.append(c + (v - c) * maxf(0.1, 1.0 - d / maxf(0.001, (v - c).length())))
+	return out
+
+
+static func _glow_mat(c: Color) -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.albedo_color = c
+	m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	m.disable_fog = true
+	return m
+
+
+## Jagged glowing bolt from p0 to p1 in the sight's front plane.
+static func _zigzag(p0: Vector3, p1: Vector3, steps: int, amp: float, width: float, col: Color, seed_v: int) -> MeshInstance3D:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = seed_v
+	var pts: Array[Vector3] = [p0]
+	for i in range(1, steps):
+		var t := float(i) / steps
+		var p := p0.lerp(p1, t)
+		p.y += rng.randf_range(-amp, amp) * sin(t * PI)
+		pts.append(p)
+	pts.append(p1)
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for i in pts.size() - 1:
+		var a := pts[i]
+		var c := pts[i + 1]
+		var d := (c - a).normalized()
+		var n := Vector3(-d.y, d.x, 0.0) * width * 0.5
+		for v in [a - n, a + n, c + n, a - n, c + n, c - n]:
+			st.set_normal(Vector3(0, 0, 1))
+			st.add_vertex(v)
+	var mi := MeshInstance3D.new()
+	mi.mesh = st.commit()
+	mi.material_override = _glow_mat(col.lerp(Color.WHITE, 0.35) * 1.6)
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	return mi
+
+
+## Lights the kitsune sight's nine-tail meter for the ammo left (0..1).
+static func set_ammo_frac(kit: Node3D, frac: float) -> void:
+	if kit == null or not is_instance_valid(kit) or not kit.has_meta("optic"):
+		return
+	var opt: Node3D = kit.get_meta("optic")
+	if not is_instance_valid(opt) or not opt.has_meta("tail_meter"):
+		return
+	var segs: Array = opt.get_meta("tail_meter")
+	var lit := int(ceil(clampf(frac, 0.0, 1.0) * segs.size()))
+	for i in segs.size():
+		var m: MeshInstance3D = segs[i]
+		m.material_override = m.get_meta("lit") if i < lit else m.get_meta("dim")
 
 
 ## Molten Lava (or any non-Evo skin) sight on its own. Returns the optic node.
@@ -1357,6 +1771,32 @@ class _Builder:
 			_quad(key, xf * (i0 + Vector3(0, 0, h)), xf * (i1 + Vector3(0, 0, h)), xf * (i1 + Vector3(0, 0, -h)), xf * (i0 + Vector3(0, 0, -h)), -no)
 			_quad(key, xf * (i0 + Vector3(0, 0, h)), xf * (o0 + Vector3(0, 0, h)), xf * (o1 + Vector3(0, 0, h)), xf * (i1 + Vector3(0, 0, h)), nz)
 			_quad(key, xf * (o0 + Vector3(0, 0, -h)), xf * (i0 + Vector3(0, 0, -h)), xf * (i1 + Vector3(0, 0, -h)), xf * (o1 + Vector3(0, 0, -h)), -nz)
+
+	## Open ring (arc) around local Z from angle a0 to a1 (radians), with end caps.
+	func arc(k: String, xf: Transform3D, radius: float, width: float, thick: float, a0: float, a1: float, sides: int = 16) -> void:
+		var key := _key(k)
+		var ro := radius + width * 0.5
+		var ri := maxf(0.001, radius - width * 0.5)
+		var h := thick * 0.5
+		var nz := (xf.basis * Vector3(0, 0, 1)).normalized()
+		for i in sides:
+			var t0 := lerpf(a0, a1, float(i) / sides)
+			var t1 := lerpf(a0, a1, float(i + 1) / sides)
+			var c0 := Vector3(cos(t0), sin(t0), 0.0)
+			var c1 := Vector3(cos(t1), sin(t1), 0.0)
+			var no := (xf.basis * (c0 + c1) * 0.5).normalized()
+			var o0 := c0 * ro
+			var o1 := c1 * ro
+			var i0 := c0 * ri
+			var i1 := c1 * ri
+			_quad(key, xf * (o0 + Vector3(0, 0, -h)), xf * (o1 + Vector3(0, 0, -h)), xf * (o1 + Vector3(0, 0, h)), xf * (o0 + Vector3(0, 0, h)), no)
+			_quad(key, xf * (i0 + Vector3(0, 0, h)), xf * (i1 + Vector3(0, 0, h)), xf * (i1 + Vector3(0, 0, -h)), xf * (i0 + Vector3(0, 0, -h)), -no)
+			_quad(key, xf * (i0 + Vector3(0, 0, h)), xf * (o0 + Vector3(0, 0, h)), xf * (o1 + Vector3(0, 0, h)), xf * (i1 + Vector3(0, 0, h)), nz)
+			_quad(key, xf * (o0 + Vector3(0, 0, -h)), xf * (i0 + Vector3(0, 0, -h)), xf * (i1 + Vector3(0, 0, -h)), xf * (o1 + Vector3(0, 0, -h)), -nz)
+		for e in [[a0, -1.0], [a1, 1.0]]:
+			var c := Vector3(cos(e[0]), sin(e[0]), 0.0)
+			var tn := xf.basis * (Vector3(-sin(e[0]), cos(e[0]), 0.0) * float(e[1]))
+			_quad(key, xf * (c * ri + Vector3(0, 0, -h)), xf * (c * ro + Vector3(0, 0, -h)), xf * (c * ro + Vector3(0, 0, h)), xf * (c * ri + Vector3(0, 0, h)), tn)
 
 	## Gold filigree: a flat spiral curl in the local (z, y) plane.
 	func curl(k: String, xf: Transform3D, radius: float, turns: float, width: float, thick: float) -> void:

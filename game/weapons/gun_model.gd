@@ -101,9 +101,13 @@ func build(id: String, def: Dictionary) -> Dictionary:
 		# Raised on a riser when the gun's own iron sights would block the lens.
 		var lift := EvoKit.sight_lift(glb)
 		var y := rail.y + 0.029 + lift
+		var base_optic := Node3D.new()
+		base_optic.name = "BaseOptic"
+		body.add_child(base_optic)
 		if lift > 0.002:
-			models.box(body, Vector3(0, rail.y + 0.005 + lift * 0.5, rail.z - 0.01), Vector3(0.022, lift + 0.01, 0.04), "metal")
-		models._red_dot(body, y, rail.z - 0.01, 0.05)
+			models.box(base_optic, Vector3(0, rail.y + 0.005 + lift * 0.5, rail.z - 0.01), Vector3(0.022, lift + 0.01, 0.04), "metal")
+		models._red_dot(base_optic, y, rail.z - 0.01, 0.05)
+		PortWorld.merge_boxes(base_optic)
 		sight = Vector3(0, y, rail.z - 0.03)
 	elif optic == "scope":
 		sight = _scope(body, rail)

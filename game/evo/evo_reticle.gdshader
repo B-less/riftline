@@ -62,6 +62,33 @@ float reticle(vec2 p) {
 			}
 		}
 		d = min(d, f);
+	} else if (style > 4.5 && style < 5.5) {
+		// Seraph: a thin halo with four short rays and a crown point above.
+		float ring = abs(length(p) - 0.5) - w * 0.45;
+		float rays = 9.0;
+		for (int k = 0; k < 4; k++) {
+			float ang = radians(45.0 + float(k) * 90.0);
+			vec2 dd = vec2(cos(ang), sin(ang));
+			rays = min(rays, seg(p, dd * 0.62, dd * 0.85) - w * 0.45);
+		}
+		float crown = seg(p, vec2(0.0, 0.6), vec2(0.0, 0.92)) - w * 0.55;
+		d = min(d, min(ring, min(rays, crown)));
+	} else if (style > 5.5 && style < 6.5) {
+		// Kitsune: chevron ears over the dot and a dashed lower arc (the tails).
+		float e = min(seg(p, vec2(-0.5, 0.2), vec2(-0.32, 0.62)), seg(p, vec2(-0.32, 0.62), vec2(-0.12, 0.3)));
+		e = min(e, min(seg(p, vec2(0.5, 0.2), vec2(0.32, 0.62)), seg(p, vec2(0.32, 0.62), vec2(0.12, 0.3))));
+		float r = abs(length(p) - 0.6) - w * 0.45;
+		float a = atan(p.y, p.x);
+		float dash = abs(fract(a / 0.2618) - 0.5) - 0.2;
+		r = max(r, max(dash * 0.3, p.y + 0.15));
+		d = min(d, min(e - w * 0.5, r));
+	} else if (style > 6.5) {
+		// Reaper: a scythe crescent hooked over the dot, open at the top right.
+		float r = abs(length(p - vec2(0.05, 0.0)) - 0.58) - w * 0.55;
+		float a = atan(p.y, p.x);
+		if (a > 0.9 && a < 1.9) { r = 1.0; }
+		float tip = seg(p, vec2(0.36, 0.48), vec2(0.66, 0.2)) - w * 0.45;
+		d = min(d, min(r, tip));
 	} else {
 		// Lava: broken ring with four molten gaps.
 		float ring = abs(length(p) - 0.55) - w * 0.7;
