@@ -1119,9 +1119,15 @@ func _update_fire(delta: float) -> void:
 	_cooldown = 60.0 / float(def["rpm"])
 
 
+const Admin := preload("res://game/util/admin.gd")
+
+
 func _fire(w: Dictionary) -> void:
 	var def: Dictionary = w["def"]
-	w["ammo"] = int(w["ammo"]) - 1
+	if not Admin.cheat("no_reload"):
+		w["ammo"] = int(w["ammo"]) - 1
+	if Admin.cheat("infinite_ammo"):
+		w["reserve"] = maxi(int(w["reserve"]), int(w["def"].get("reserve", 0)))
 	_shots_in_burst += 1
 	_since_shot = 0.0
 	_bolt_kick_t = 0.0
@@ -1194,6 +1200,9 @@ func _fire(w: Dictionary) -> void:
 	var pattern: Array = def["recoil_yaw"]
 	var yaw_k: float = pattern[(_shots_in_burst - 1) % pattern.size()]
 	var pitch_k: float = float(def["recoil_pitch"]) * lerpf(1.0, 0.75, ads_w)
+	if Admin.cheat("no_recoil"):
+		pitch_k = 0.0
+		yaw_k = 0.0
 	player.set("_pitch_deg", clampf(float(player.get("_pitch_deg")) + pitch_k, -84.0, 84.0))
 	player.set("_yaw_deg", float(player.get("_yaw_deg")) - yaw_k)
 	player.call("_apply_look_rotation")
@@ -1210,6 +1219,8 @@ func _apply_hit(hit: Dictionary, damage: int, head_mult: float) -> void:
 	var normal: Vector3 = hit["normal"]
 	if collider != null and collider.has_meta("hit_target"):
 		var target: Object = collider.get_meta("hit_target")
+		if Admin.cheat("one_shot"):
+			damage = 99999
 		var res: Dictionary = target.call("take_hit", damage, head_mult, pos, normal, int(hit.get("shape", 0)))
 		if fx != null:
 			fx.impact(pos, normal, String(res.get("surface", "metal")), collider)

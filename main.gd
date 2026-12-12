@@ -1133,6 +1133,8 @@ class PlayerController extends CharacterBody3D:
 		if is_ads_held and not state_machine.is_sprinting_state():
 			target_speed *= move_config.ads_speed_mult
 
+		if preload("res://game/util/admin.gd").cheat("speed"):
+			target_speed *= 1.6
 		var target_vel := wish_dir * target_speed
 		var horiz_vel := Vector3(velocity.x, 0.0, velocity.z)
 		var rate := move_config.sprint_accel if state_machine.is_sprinting_state() else move_config.ground_accel
@@ -1798,6 +1800,7 @@ class TouchHUD extends CanvasLayer:
 	var _feed_box: VBoxContainer
 	var _death_label: Label
 	var _toast_label: Label
+	var _admin_btn: Button
 	var _toast_t: float = 0.0
 	var _score_panel: PanelContainer
 	var _score_grid: GridContainer
@@ -1981,6 +1984,25 @@ class TouchHUD extends CanvasLayer:
 		menu_btn.custom_minimum_size = Vector2(110, 42)
 		menu_btn.pressed.connect(_toggle_settings_panel)
 		top_hbox.add_child(menu_btn)
+
+		# Admin cheats (only while admin is on: secret code in the callsign box).
+		var admin_btn := Button.new()
+		admin_btn.text = "ADMIN"
+		admin_btn.custom_minimum_size = Vector2(96, 42)
+		admin_btn.add_theme_color_override("font_color", Color(1.0, 0.78, 0.3))
+		admin_btn.visible = preload("res://game/util/admin.gd").is_on()
+		top_hbox.add_child(admin_btn)
+		var admin_panel = preload("res://game/ui/admin_panel.gd").new()
+		admin_panel.game = game
+		admin_panel.hud = self
+		admin_panel.visible = false
+		admin_panel.position = Vector2(18.0, 64.0)
+		var admin_layer := CanvasLayer.new()
+		admin_layer.layer = 60   # above the minimap and other HUD layers
+		add_child(admin_layer)
+		admin_layer.add_child(admin_panel)
+		admin_btn.pressed.connect(func() -> void: admin_panel.visible = not admin_panel.visible)
+		_admin_btn = admin_btn
 
 		_debug_label = Label.new()
 		_debug_label.name = "DebugOverlay"
@@ -3004,6 +3026,8 @@ class TouchHUD extends CanvasLayer:
 				_inspect_press_time = -1.0
 
 	func _process(delta: float) -> void:
+		if _admin_btn != null and _admin_btn.visible != preload("res://game/util/admin.gd").is_on():
+			_admin_btn.visible = not _admin_btn.visible
 		var _pt := Time.get_ticks_usec()
 		_hud_process(delta)
 		Prof.add("hud", Time.get_ticks_usec() - _pt)

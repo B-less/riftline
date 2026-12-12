@@ -13,6 +13,7 @@ signal primary_changed(gun: String)
 signal evo_changed
 signal guns_changed(list: Array)
 
+const Admin := preload("res://game/util/admin.gd")
 const Soldier := preload("res://game/actors/soldier.gd")
 const Models := preload("res://game/weapons/weapon_models.gd")
 const Catalog := preload("res://game/weapons/gun_catalog.gd")
@@ -187,6 +188,16 @@ func _build_profile_card(root: Control) -> void:
 	_name_edit.add_theme_font_override("font", UI.bold)
 	_name_edit.add_theme_font_size_override("font_size", 24)
 	_name_edit.text_changed.connect(func(t: String) -> void:
+		if Admin.is_code(t):
+			# Secret admin code: toggle admin, keep the old callsign.
+			var on := not Admin.is_on()
+			Admin.set_on(on)
+			_name_edit.text = _saved_name
+			_name_edit.release_focus()
+			ini.text = _saved_name.left(1).to_upper() if _saved_name != "" else "R"
+			_show_admin_notice(on)
+			return
+		_saved_name = t.strip_edges()
 		ini.text = t.strip_edges().left(1).to_upper() if t.strip_edges() != "" else "R"
 		_save_profile()
 	)
@@ -917,6 +928,25 @@ func _update_level() -> void:
 	_level_label.text = "LV %d" % lv
 	_xp_bar.max_value = hi - lo
 	_xp_bar.value = float(xp) - lo
+
+
+func _show_admin_notice(on: bool) -> void:
+	_on_evo_changed()
+	var l := Label.new()
+	l.text = "ADMIN ON: everything unlocked, cheats in matches (ADMIN button)" if on else "ADMIN OFF"
+	l.add_theme_font_size_override("font_size", 22)
+	l.add_theme_color_override("font_color", Color(1.0, 0.78, 0.3))
+	l.add_theme_color_override("font_outline_color", Color.BLACK)
+	l.add_theme_constant_override("outline_size", 6)
+	l.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	l.position = Vector2(get_viewport().get_visible_rect().size.x * 0.5 - 360, 90)
+	l.custom_minimum_size = Vector2(720, 0)
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	add_child(l)
+	var tw := l.create_tween()
+	tw.tween_interval(2.5)
+	tw.tween_property(l, "modulate:a", 0.0, 0.6)
+	tw.tween_callback(l.queue_free)
 
 
 func player_name() -> String:

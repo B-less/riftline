@@ -841,6 +841,8 @@ func _net_respawn_in(t: float) -> void:
 func damage_local(amount: int, from_pos: Vector3, attacker: String, weapon: String, head: bool, attacker_node: Node = null) -> void:
 	if not alive or is_networked() or _match_over or _protect_t > 0.0:
 		return
+	if preload("res://game/util/admin.gd").cheat("god"):
+		return
 	var absorb := 0
 	if armor > 0 and weapon != "ZONE":
 		absorb = mini(armor, int(amount * 0.55))
